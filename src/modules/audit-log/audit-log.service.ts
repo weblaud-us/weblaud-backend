@@ -4,7 +4,9 @@ import { Model, Types } from 'mongoose';
 import { AuditLog, AuditLogDocument } from './schemas/audit-log.schema';
 
 export interface RecordAuditEntryInput {
-  actor: string | Types.ObjectId;
+  /** Omitted only when the actor has no account — pass `actorLabel` instead. */
+  actor?: string | Types.ObjectId;
+  actorLabel?: string;
   action: string;
   entityType: string;
   entityId: string | Types.ObjectId;

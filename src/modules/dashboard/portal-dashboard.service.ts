@@ -7,7 +7,11 @@ import { UpdateRequestService } from 'src/modules/update-request/update-request.
 import { ProjectUpdateService } from 'src/modules/project-update/project-update.service';
 import { NotificationService } from 'src/modules/notification/notification.service';
 import { ClientProjectService } from 'src/modules/client-project/client-project.service';
-import { ContractStatus } from 'src/modules/contract/schemas/contract.schema';
+import {
+  ContractStatus,
+  ContractType,
+  DOCUMENT_TYPE_LABEL,
+} from 'src/modules/contract/schemas/contract.schema';
 import { ApprovalStatus } from 'src/modules/approval/schemas/approval.schema';
 import { InvoiceStatus } from 'src/modules/invoice/schemas/invoice.schema';
 import { ChangeRequestStatus } from 'src/modules/change-request/schemas/change-request.schema';
@@ -19,6 +23,7 @@ import {
 } from 'src/common/utils/project-access.util';
 import {
   PortalProjectSection,
+  portalDocumentsLink,
   portalProjectLink,
   projectIdFromLink,
 } from 'src/common/utils/portal-links.util';
@@ -127,6 +132,17 @@ function linkFor(
   return id ? portalProjectLink(id, section) : undefined;
 }
 
+/**
+ * Sentence-cased for the start of a meta line: "Quotation awaiting
+ * signature". DOCUMENT_TYPE_LABEL is lower-case because it reads mid-sentence
+ * everywhere else.
+ */
+function documentTypeLabel(row: { type?: ContractType }): string {
+  const label = DOCUMENT_TYPE_LABEL[row.type ?? ContractType.CONTRACT];
+  if (!label) return 'Document';
+  return label === 'NDA' ? label : label.charAt(0).toUpperCase() + label.slice(1);
+}
+
 function onProject(row: { project?: any }, fallback: string): string {
   const name = typeof row.project === 'object' ? row.project?.name : undefined;
   return name ? `On ${name}` : fallback;
@@ -162,8 +178,12 @@ export function buildSummary(src: AttentionSources): PortalAttentionSummary {
     contractsAwaitingSignature: group(awaitingContracts, (c) => ({
       _id: String(c._id),
       title: c.title,
-      meta: 'Awaiting signature',
-      link: linkFor(c, 'contract'),
+      meta: `${documentTypeLabel(c)} awaiting signature`,
+      // An account-level document (an NDA, a master agreement) belongs to no
+      // project, so there is no project tab to send the client to — it opens
+      // on the portal's documents page instead. Before that page existed this
+      // produced a row with no link at all.
+      link: linkFor(c, 'contract') ?? portalDocumentsLink(),
     })),
     pendingApprovals: group(pendingApprovals, (a) => ({
       _id: String(a._id),

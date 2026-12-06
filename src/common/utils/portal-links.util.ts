@@ -49,6 +49,16 @@ export function portalProjectLink(
   return `/portal/projects/${projectId.toString()}${SECTION_PATHS[section]}`;
 }
 
+/**
+ * The portal's cross-project documents page — where contracts, quotations,
+ * NDAs and proposals live. Org-level documents have no project to sit under,
+ * so this is the only place they can be linked to. See
+ * routes/portal/documents.tsx on the site.
+ */
+export function portalDocumentsLink(): string {
+  return '/portal/documents';
+}
+
 /** The project id inside a stored `/portal/projects/:id/...` link, if any. */
 export function projectIdFromLink(link: string | undefined): string | null {
   const match = link?.match(/^\/portal\/projects\/([a-f0-9]{24})(?:[/?#]|$)/i);

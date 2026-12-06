@@ -17,8 +17,19 @@ export class AuditLog {
   // career/schemas/application.schema.ts. Both fields here are queried
   // directly (findForEntity, the actor lookup) so getting this wrong would
   // make those queries silently match nothing.
-  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', required: true })
-  actor: Types.ObjectId;
+  /**
+   * Optional because not every auditable action is taken by a user of this
+   * system: a document signed through an emailed link (see
+   * ContractService.signByToken) is signed by someone with no account at
+   * all. Those entries carry `actorLabel` instead — an entry always
+   * identifies who acted, by one field or the other.
+   */
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User' })
+  actor?: Types.ObjectId;
+
+  /** Human label for an actor with no user record, e.g. "Cole Patton (signing link)". */
+  @Prop()
+  actorLabel?: string;
 
   /** Short verb phrase, e.g. "invoice.paid", "approval.approved", "user.invited". */
   @Prop({ required: true })

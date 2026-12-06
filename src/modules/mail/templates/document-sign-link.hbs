@@ -1,0 +1,32 @@
+<div style="font-family: Arial, sans-serif; padding: 20px; color: #111827;">
+  <h2 style="margin: 0 0 16px;">A {{documentLabel}} is ready for your signature</h2>
+
+  <p>Hi {{firstName}},</p>
+
+  <p>WebLaud has sent you <strong>{{documentTitle}}</strong> to review and sign.</p>
+
+  <p style="margin: 28px 0;">
+    <a
+      href="{{signUrl}}"
+      style="background: #0a84ff; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold;"
+    >
+      Review and sign
+    </a>
+  </p>
+
+  {{#if validUntil}}
+    <p style="color: #6b7280; font-size: 13px;">This {{documentLabel}} is valid until {{validUntil}}.</p>
+  {{else if expiresAt}}
+    <p style="color: #6b7280; font-size: 13px;">This link stops working on {{expiresAt}}.</p>
+  {{/if}}
+
+  <p style="color: #6b7280; font-size: 13px;">If the button doesn't work, paste this into your browser: {{signUrl}}</p>
+
+  <p style="color: #6b7280; font-size: 13px;">
+    This link is personal to you — anyone who has it can open the {{documentLabel}}, so please don't forward it.
+    You don't need an account to sign.
+  </p>
+
+  <br/>
+  <strong>WebLaud Team</strong>
+</div>
