@@ -133,3 +133,11 @@ export class ClientProject {
 }
 
 export const ClientProjectSchema = SchemaFactory.createForClass(ClientProject);
+
+// Dashboard query indexes. autoIndex is off in production
+// (config/database.config.ts), so run `pnpm sync:indexes` after deploying.
+// Clients: their org's projects. Staff: projects they manage or are on.
+ClientProjectSchema.index({ organization: 1, createdAt: -1 });
+ClientProjectSchema.index({ projectManager: 1 });
+ClientProjectSchema.index({ team: 1 });
+ClientProjectSchema.index({ status: 1 });

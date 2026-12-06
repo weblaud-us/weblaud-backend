@@ -19,6 +19,7 @@ import { AuditLogService } from 'src/modules/audit-log/audit-log.service';
 import {
   assertProjectAccess,
   assertProjectManager,
+  PortalListOptions,
   ProjectAccessActor,
 } from 'src/common/utils/project-access.util';
 import { Role } from 'src/common/enum/user.role.enum';
@@ -76,11 +77,18 @@ export class ApprovalService {
    * rather than a direct org filter. Powers GET /portal/approvals and the
    * portal dashboard's "needs your attention" rollup.
    */
-  async findForPortalUser(actor: Actor) {
+  async findForPortalUser(
+    actor: Actor,
+    opts: PortalListOptions<ApprovalStatus> = {},
+  ) {
     const query: Record<string, unknown> = {};
+    if (opts.statuses?.length) query.status = { $in: opts.statuses };
     if (actor.role !== Role.ADMIN) {
-      const myProjects = await this.projects.findForPortalUser(actor);
-      query.project = { $in: myProjects.map((p) => p._id) };
+      const ids =
+        opts.visibleProjectIds ??
+        (await this.projects.findVisibleProjectIds(actor)) ??
+        [];
+      query.project = { $in: ids };
     }
 
     return this.model

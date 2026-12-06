@@ -33,6 +33,7 @@ import { AuditLogService } from 'src/modules/audit-log/audit-log.service';
 import { CounterService } from 'src/modules/counter/counter.service';
 import {
   assertProjectAccess,
+  PortalListOptions,
   ProjectAccessActor,
 } from 'src/common/utils/project-access.util';
 import { Role } from 'src/common/enum/user.role.enum';
@@ -622,7 +623,10 @@ export class InvoiceService {
     );
   }
 
-  async findForPortalUser(actor: ProjectAccessActor) {
+  async findForPortalUser(
+    actor: ProjectAccessActor,
+    opts: PortalListOptions<InvoiceStatus> = {},
+  ) {
     let query: Record<string, unknown> = {};
 
     if (actor.role === Role.USER) {
@@ -630,10 +634,14 @@ export class InvoiceService {
     } else if (actor.role !== Role.ADMIN) {
       // Staff — and any other non-admin role, e.g. EDITOR — only see their
       // own projects; never fall through to the unfiltered admin query.
-      const myProjects = await this.projects.findForPortalUser(actor);
-      query = { project: { $in: myProjects.map((p) => p._id) } };
+      const ids =
+        opts.visibleProjectIds ??
+        (await this.projects.findVisibleProjectIds(actor)) ??
+        [];
+      query = { project: { $in: ids } };
     }
     // ADMIN: no filter.
+    if (opts.statuses?.length) query.status = { $in: opts.statuses };
 
     const invoices = await this.model
       .find(query)

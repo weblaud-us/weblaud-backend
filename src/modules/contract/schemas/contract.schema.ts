@@ -238,6 +238,10 @@ export class Contract {
 export const ContractSchema = SchemaFactory.createForClass(Contract);
 
 ContractSchema.index({ organization: 1, createdAt: -1 });
+// Dashboard query indexes. autoIndex is off in production
+// (config/database.config.ts), so run `pnpm sync:indexes` after deploying.
+ContractSchema.index({ project: 1, createdAt: -1 });
+ContractSchema.index({ status: 1, createdAt: -1 });
 // Signing-link lookups hit this on every view of /sign/:token.
 ContractSchema.index({ accessTokenHash: 1 }, { sparse: true });
 

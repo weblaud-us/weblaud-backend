@@ -66,3 +66,7 @@ export class Approval {
 export const ApprovalSchema = SchemaFactory.createForClass(Approval);
 
 ApprovalSchema.index({ project: 1, status: 1, createdAt: -1 });
+// Dashboard query indexes. autoIndex is off in production
+// (config/database.config.ts), so run `pnpm sync:indexes` after deploying.
+ApprovalSchema.index({ project: 1, createdAt: -1 });
+ApprovalSchema.index({ status: 1, createdAt: -1 });

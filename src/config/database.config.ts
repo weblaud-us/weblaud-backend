@@ -17,7 +17,9 @@ export const databaseConfig = (): MongooseModuleOptions => {
     autoIndex: process.env.NODE_ENV !== 'production',
     serverSelectionTimeoutMS: 5000,
     socketTimeoutMS: 45000,
-    maxPoolSize: 10,
+    // A dashboard page fans out 5-15 queries; 10 sockets queued them
+    // behind each other once a few people had the portal open.
+    maxPoolSize: 30,
 
     // Connection event handlers
     connectionFactory: (connection) => {

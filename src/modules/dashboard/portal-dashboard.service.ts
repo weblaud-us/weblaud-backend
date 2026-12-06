@@ -330,16 +330,41 @@ export class PortalDashboardService {
    */
   async attentionSummary(actor: any): Promise<PortalAttentionSummary> {
     const staff = this.isStaff(actor);
+    // Resolved once and shared: each finder used to look up (and populate)
+    // the actor's projects itself. undefined = every project (admin).
+    const [visibleProjectIds, managed] = await Promise.all([
+      this.projects.findVisibleProjectIds(actor),
+      staff && actor.role !== Role.ADMIN
+        ? this.projects.findProjectIdsManagedBy(actor._id.toString())
+        : Promise.resolve(undefined),
+    ]);
+    // Only the statuses buildSummary shows are fetched — the full history
+    // of signed contracts, decided approvals and paid invoices never was
+    // needed, and this runs on every portal page.
     const [contracts, approvals, invoices, changeRequests, mentions] =
       await Promise.all([
-        this.contracts.findForPortalUser(actor),
-        this.approvals.findForPortalUser(actor),
-        this.invoices.findForPortalUser(actor),
+        this.contracts.findForPortalUser(actor, undefined, {
+          statuses: [ContractStatus.SENT],
+          visibleProjectIds,
+        }),
+        this.approvals.findForPortalUser(actor, {
+          statuses: [ApprovalStatus.PENDING],
+          visibleProjectIds,
+        }),
+        this.invoices.findForPortalUser(actor, {
+          statuses: [
+            InvoiceStatus.SENT,
+            InvoiceStatus.PARTIALLY_PAID,
+            InvoiceStatus.OVERDUE,
+          ],
+          visibleProjectIds,
+        }),
         this.changeRequests.findForPortalUser(
           actor,
           staff
             ? [ChangeRequestStatus.QUOTED, ChangeRequestStatus.REQUESTED]
             : [ChangeRequestStatus.QUOTED],
+          visibleProjectIds,
         ),
         this.mentionsFor(actor),
       ]);
@@ -347,14 +372,9 @@ export class PortalDashboardService {
     let staffSources: AttentionSources['staff'] = null;
     let scopedChangeRequests = changeRequests;
     if (staff) {
-      // undefined = every project (admin).
-      const managed =
-        actor.role === Role.ADMIN
-          ? undefined
-          : await this.projects.findProjectIdsManagedBy(actor._id.toString());
       const [updateRequests, pendingUpdates] = await Promise.all([
         this.updateRequests.findOpenForProjects(managed),
-        this.projectUpdates.reviewQueue(actor),
+        this.projectUpdates.reviewQueue(actor, { managedProjectIds: managed }),
       ]);
       staffSources = { updateRequests, pendingUpdates };
       // Pricing a request is the PM's job — a team member doesn't see it.
@@ -406,12 +426,11 @@ export class PortalDashboardService {
     if (pm) {
       const [updateRequests, queue] = await Promise.all([
         this.updateRequests.findForProject(projectId, actor),
-        this.projectUpdates.reviewQueue(actor),
+        // Narrowed to this project in the query: it used to load every
+        // pending update across all of the PM's projects and filter here.
+        this.projectUpdates.reviewQueue(actor, { projectId }),
       ]);
-      staffSources = {
-        updateRequests,
-        pendingUpdates: queue.filter((u) => projectIdOf(u) === projectId),
-      };
+      staffSources = { updateRequests, pendingUpdates: queue };
     }
 
     const summary = buildSummary({

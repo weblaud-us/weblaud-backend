@@ -511,9 +511,9 @@ describe('InvoiceService — payment ledger (Findings 1.1, 1.3, 1.5, 1.6, 1.8)',
         makeInvoiceDoc({ status: InvoiceStatus.SENT, total: 1000 }),
       );
 
-      await expect(
-        service.settleStripePayment(INVOICE_ID, 1000),
-      ).resolves.toBe('settled');
+      await expect(service.settleStripePayment(INVOICE_ID, 1000)).resolves.toBe(
+        'settled',
+      );
       expect(projects.increaseBudgetSpent).toHaveBeenCalledWith('proj1', 1000);
     });
 
@@ -585,9 +585,9 @@ describe('InvoiceService — payment ledger (Findings 1.1, 1.3, 1.5, 1.6, 1.8)',
 
     it('never gives a non-admin, non-client role (e.g. EDITOR) the unfiltered list', async () => {
       stubFind();
-      (projects as any).findForPortalUser = jest
+      (projects as any).findVisibleProjectIds = jest
         .fn()
-        .mockResolvedValue([{ _id: 'p1' }]);
+        .mockResolvedValue(['p1']);
 
       await service.findForPortalUser({ _id: 'u1', role: 'editor' as any });
 

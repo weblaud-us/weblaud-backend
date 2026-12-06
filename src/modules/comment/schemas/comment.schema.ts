@@ -58,3 +58,7 @@ export class Comment {
 export const CommentSchema = SchemaFactory.createForClass(Comment);
 
 CommentSchema.index({ project: 1, subjectType: 1, subjectId: 1, createdAt: 1 });
+// Dashboard query indexes. autoIndex is off in production
+// (config/database.config.ts), so run `pnpm sync:indexes` after deploying.
+// The project activity feed filters by subjectType only, newest first.
+CommentSchema.index({ project: 1, subjectType: 1, createdAt: -1 });

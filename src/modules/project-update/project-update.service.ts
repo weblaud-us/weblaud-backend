@@ -281,13 +281,23 @@ export class ProjectUpdateService {
   }
 
   /** Pending updates across every project this user is PM on (admin: everywhere) — drives the portal's "Review queue" badge. */
-  async reviewQueue(actor: ProjectAccessActor) {
-    const projectIds =
-      actor.role === Role.ADMIN
+  /**
+   * `opts.managedProjectIds`: the caller already ran findProjectIdsManagedBy.
+   * `opts.projectId`: just one project's queue — the caller must already have
+   * checked the actor is that project's PM (projectAttention does).
+   */
+  async reviewQueue(
+    actor: ProjectAccessActor,
+    opts: { managedProjectIds?: string[]; projectId?: string } = {},
+  ) {
+    const projectIds = opts.projectId
+      ? [opts.projectId]
+      : actor.role === Role.ADMIN
         ? undefined
-        : await this.clientProjects.findProjectIdsManagedBy(
+        : (opts.managedProjectIds ??
+          (await this.clientProjects.findProjectIdsManagedBy(
             actor._id!.toString(),
-          );
+          )));
 
     if (projectIds && projectIds.length === 0) return [];
 

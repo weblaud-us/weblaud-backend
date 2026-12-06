@@ -64,3 +64,7 @@ export class ProjectFile {
 export const ProjectFileSchema = SchemaFactory.createForClass(ProjectFile);
 
 ProjectFileSchema.index({ project: 1, createdAt: -1 });
+// Dashboard query indexes. autoIndex is off in production
+// (config/database.config.ts), so run `pnpm sync:indexes` after deploying.
+// A client's file list: only the visibilities they may see.
+ProjectFileSchema.index({ project: 1, visibility: 1, createdAt: -1 });

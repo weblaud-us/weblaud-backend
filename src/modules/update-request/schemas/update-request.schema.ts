@@ -42,3 +42,6 @@ export class UpdateRequest {
 export const UpdateRequestSchema = SchemaFactory.createForClass(UpdateRequest);
 
 UpdateRequestSchema.index({ project: 1, status: 1, createdAt: -1 });
+// Dashboard query indexes. autoIndex is off in production
+// (config/database.config.ts), so run `pnpm sync:indexes` after deploying.
+UpdateRequestSchema.index({ status: 1, createdAt: -1 });

@@ -34,6 +34,8 @@
     "migrate:content": "ts-node -r tsconfig-paths/register scripts/migrate-content.ts",
     "migrate:editorial": "ts-node -r tsconfig-paths/register scripts/migrate-editorial.ts",
     "migrate:publication": "ts-node -r tsconfig-paths/register scripts/migrate-publication.ts",
+    "sync:indexes": "ts-node -r tsconfig-paths/register scripts/sync-indexes.ts",
+    "sync:indexes:local": "node scripts/local.js ts-node -r tsconfig-paths/register scripts/sync-indexes.ts",
     "seed:case-studies": "ts-node -r tsconfig-paths/register scripts/seed-case-studies.ts",
     "seed:case-studies:local": "node scripts/local.js ts-node -r tsconfig-paths/register scripts/seed-case-studies.ts",
     "migrate:publication:local": "node scripts/local.js ts-node -r tsconfig-paths/register scripts/migrate-publication.ts",

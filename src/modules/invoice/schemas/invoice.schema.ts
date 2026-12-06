@@ -126,3 +126,7 @@ export const InvoiceSchema = SchemaFactory.createForClass(Invoice);
 
 InvoiceSchema.index({ organization: 1, createdAt: -1 });
 InvoiceSchema.index({ project: 1, createdAt: -1 });
+// Dashboard query indexes. autoIndex is off in production
+// (config/database.config.ts), so run `pnpm sync:indexes` after deploying.
+InvoiceSchema.index({ status: 1, createdAt: -1 });
+InvoiceSchema.index({ project: 1, status: 1, paidAt: -1 });

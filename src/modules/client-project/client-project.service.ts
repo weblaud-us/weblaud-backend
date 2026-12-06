@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import {
   ClientProject,
   ClientProjectDocument,
@@ -298,6 +298,25 @@ export class ClientProjectService {
       .populate('organization', 'name logo')
       .populate('projectManager', STAFF_PICK)
       .lean();
+  }
+
+  /**
+   * Just the ids of the projects `user` can see — same scoping as
+   * findForPortalUser, without the sort and populates. `undefined` means
+   * "every project" (admin). For callers that only need an `$in` filter,
+   * e.g. the dashboard attention rollup, which used to run the populated
+   * query once per sibling service.
+   */
+  async findVisibleProjectIds(
+    user: ProjectAccessActor,
+  ): Promise<Types.ObjectId[] | undefined> {
+    if (user.role === Role.ADMIN) return undefined;
+    const query =
+      user.role === Role.USER
+        ? { organization: user.organization }
+        : { $or: [{ projectManager: user._id }, { team: user._id }] };
+    const rows = await this.model.find(query).select('_id').lean();
+    return rows.map((p) => p._id as Types.ObjectId);
   }
 
   async findOneForPortalUser(id: string, user: ProjectAccessActor) {

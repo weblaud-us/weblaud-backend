@@ -22,6 +22,7 @@ import { InvoiceService } from 'src/modules/invoice/invoice.service';
 import {
   assertProjectAccess,
   assertProjectManager,
+  PortalListOptions,
   ProjectAccessActor,
 } from 'src/common/utils/project-access.util';
 import { Role } from 'src/common/enum/user.role.enum';
@@ -210,12 +211,19 @@ export class ChangeRequestService {
    * `organization` of their own, so every non-admin role is scoped via
    * their visible project ids). Feeds the portal dashboard's inbox.
    */
-  async findForPortalUser(actor: Actor, statuses?: ChangeRequestStatus[]) {
+  async findForPortalUser(
+    actor: Actor,
+    statuses?: ChangeRequestStatus[],
+    visibleProjectIds?: PortalListOptions['visibleProjectIds'],
+  ) {
     const query: Record<string, unknown> = {};
     if (statuses?.length) query.status = { $in: statuses };
     if (actor.role !== Role.ADMIN) {
-      const myProjects = await this.projects.findForPortalUser(actor);
-      query.project = { $in: myProjects.map((p) => p._id) };
+      const ids =
+        visibleProjectIds ??
+        (await this.projects.findVisibleProjectIds(actor)) ??
+        [];
+      query.project = { $in: ids };
     }
     return this.model
       .find(query)

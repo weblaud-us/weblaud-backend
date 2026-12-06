@@ -70,6 +70,7 @@ function makeService(overrides: Record<string, any> = {}) {
     notifications: { findUnreadByType: jest.fn().mockResolvedValue([]) },
     projects: {
       findProjectIdsManagedBy: jest.fn().mockResolvedValue([P1]),
+      findVisibleProjectIds: jest.fn().mockResolvedValue([P1]),
       findAccessSubject: jest.fn().mockResolvedValue({
         organization: ORG,
         projectManager: PM,
@@ -216,7 +217,18 @@ describe('PortalDashboardService', () => {
 
     const summary = await service.attentionSummary(client);
 
-    expect(deps.changeRequests.findForPortalUser).toHaveBeenCalledWith(client, ['quoted']);
+    expect(deps.changeRequests.findForPortalUser).toHaveBeenCalledWith(client, ['quoted'], [P1]);
+    // Only the statuses the summary shows are fetched, scoped by the ids
+    // resolved once up front.
+    expect(deps.projects.findVisibleProjectIds).toHaveBeenCalledTimes(1);
+    expect(deps.contracts.findForPortalUser).toHaveBeenCalledWith(client, undefined, {
+      statuses: ['sent'],
+      visibleProjectIds: [P1],
+    });
+    expect(deps.approvals.findForPortalUser).toHaveBeenCalledWith(client, {
+      statuses: ['pending'],
+      visibleProjectIds: [P1],
+    });
     expect(deps.notifications.findUnreadByType).toHaveBeenCalledWith(CLIENT, 'comment_mention');
     expect(deps.projectUpdates.reviewQueue).not.toHaveBeenCalled();
     expect(deps.updateRequests.findOpenForProjects).not.toHaveBeenCalled();
@@ -286,13 +298,14 @@ describe('PortalDashboardService', () => {
       deps.updateRequests.findForProject.mockResolvedValue([
         { _id: 'q1', message: 'News?', status: 'open', project: P1 },
       ]);
+      // reviewQueue narrows to the project in the query now.
       deps.projectUpdates.reviewQueue.mockResolvedValue([
         { _id: 'u1', title: 'Week 3', project: project(P1) },
-        { _id: 'u2', title: 'Other', project: project(P2) },
       ]);
 
       const { counts } = await service.projectAttention(P1, pm);
 
+      expect(deps.projectUpdates.reviewQueue).toHaveBeenCalledWith(pm, { projectId: P1 });
       expect(counts).toMatchObject({ decisions: 2, updates: 1 });
     });
   });

@@ -19,6 +19,17 @@ export interface ProjectAccessActor {
 }
 
 /**
+ * Options for the cross-project `findForPortalUser` finders (contracts,
+ * approvals, invoices, change requests). `statuses` is applied in the query;
+ * `visibleProjectIds` is the result of ClientProjectService.findVisibleProjectIds
+ * for a non-admin actor, passed in by a caller that already resolved it.
+ */
+export interface PortalListOptions<S extends string = string> {
+  statuses?: S[];
+  visibleProjectIds?: Id[];
+}
+
+/**
  * Exported for reuse by every other org/project-scoped module (contracts,
  * change requests, approvals, invoices) that needs the same "does this id
  * match" comparison — a raw `===` between an ObjectId and a session string

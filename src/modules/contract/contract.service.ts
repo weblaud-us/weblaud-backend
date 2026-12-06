@@ -37,6 +37,7 @@ import { OrgRole } from 'src/common/enum/org-role.enum';
 import {
   hasProjectAccess,
   idsMatch,
+  PortalListOptions,
 } from 'src/common/utils/project-access.util';
 import {
   readStoredFile,
@@ -410,7 +411,16 @@ export class ContractService {
     throw new ForbiddenException('You do not have access to this document');
   }
 
-  async findForPortalUser(user: PortalActor, type?: ContractType) {
+  /**
+   * `opts.statuses` narrows in the query (the dashboard rollup only wants
+   * SENT); `opts.visibleProjectIds` lets a caller that already resolved the
+   * staff member's projects skip resolving them again.
+   */
+  async findForPortalUser(
+    user: PortalActor,
+    type?: ContractType,
+    opts: PortalListOptions<ContractStatus> = {},
+  ) {
     let query: FilterQuery<ContractDocument> = {};
 
     if (user.role === Role.USER) {
@@ -418,12 +428,16 @@ export class ContractService {
     } else if (user.role !== Role.ADMIN) {
       // Staff — and any other non-admin role, e.g. EDITOR — only see their
       // own projects; never fall through to the unfiltered admin query.
-      const myProjects = await this.projects.findForPortalUser(user);
-      query = { project: { $in: myProjects.map((p) => p._id) } };
+      const ids =
+        opts.visibleProjectIds ??
+        (await this.projects.findVisibleProjectIds(user)) ??
+        [];
+      query = { project: { $in: ids } };
     }
     // ADMIN: no filter.
 
     if (type) query.type = type;
+    if (opts.statuses?.length) query.status = { $in: opts.statuses };
 
     const contracts = await this.model
       .find(query)
