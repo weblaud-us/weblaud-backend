@@ -5,7 +5,7 @@
  *   node scripts/local.js <command…>      e.g. node scripts/local.js nest start --watch
  *
  * - Points the app at .env.local instead of .env (ENV_FILE, read by
- *   app.module.ts), so the production database, Gmail and Cloudinary in
+ *   app.module.ts), so the production database, Resend key and Cloudinary in
  *   .env are never loaded.
  * - Refuses to run unless .env.local's MONGODB_URI is on this machine —
  *   SeedModule and the demo seed write on boot, and that must never hit
@@ -46,6 +46,7 @@ if (!command) {
 // Drop anything production-flavoured that might be in the shell.
 const env = { ...process.env, ENV_FILE: '.env.local', NODE_ENV: 'development' };
 delete env.MONGODB_URI;
+delete env.RESEND_API_KEY; // would bypass Mailpit and send real mail
 
 const child = spawn(command, args, { stdio: 'inherit', shell: true, env });
 child.on('exit', (code) => process.exit(code ?? 0));

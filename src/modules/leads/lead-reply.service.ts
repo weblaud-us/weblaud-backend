@@ -198,7 +198,7 @@ export class LeadReplyService {
       await this.mail.sendEmail({
         to,
         ...message,
-        // MAIL_FROM is usually a no-reply address; a lead answering the
+        // EMAIL_FROM is usually a no-reply address; a lead answering the
         // auto-reply must land in the inbox that works the leads.
         replyTo: this.config.get<string>('mail.admin'),
       });

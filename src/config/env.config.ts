@@ -18,11 +18,14 @@ export const envConfig = () => ({
   },
 
   mail: {
+    /** Set = send through Resend. The SMTP keys below are then ignored. */
+    resendApiKey: process.env.RESEND_API_KEY?.trim(),
+    /** SMTP, for local testing against Mailpit only. */
     host: process.env.MAIL_HOST,
     port: parseInt(process.env.MAIL_PORT || '465', 10),
     user: process.env.MAIL_USER,
     pass: process.env.MAIL_PASS,
-    from: process.env.MAIL_FROM || 'noreply@weblaud.com',
+    from: process.env.EMAIL_FROM || 'noreply@weblaud.com',
     /** Where contact submissions and project estimates are announced. */
     admin: process.env.MAIL_ADMIN,
     /** Where job applications are announced. Falls back to the admin inbox. */

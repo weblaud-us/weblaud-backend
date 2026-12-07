@@ -600,7 +600,7 @@ export class UsersService {
 
     // Deliberately not awaited. The token above is already persisted, so the
     // invite is valid the moment this returns; holding the HTTP response open
-    // for a full SMTP round trip (~1-3s against Gmail) only made the admin UI
+    // for a full round trip to the mail provider only made the admin UI
     // feel broken. A failed send is logged by MailService with its timing and
     // is recoverable from the UI via "Resend invite" — it no longer 500s a
     // request whose user row was already created.

@@ -152,10 +152,30 @@ export function validateEnv(config: Env): Env {
   }
 
   // --- Mail ---
-  requireValue(config, 'MAIL_HOST', errors);
-  requireValue(config, 'MAIL_USER', errors);
-  requireValue(config, 'MAIL_PASS', errors);
-  requireValue(config, 'MAIL_FROM', errors);
+  // Production sends through Resend. Elsewhere SMTP is accepted in its place, so
+  // local testing can point at Mailpit and never reach a real inbox.
+  const mailFrom = requireValue(config, 'EMAIL_FROM', errors);
+  const resendApiKey = isProduction
+    ? requireValue(config, 'RESEND_API_KEY', errors)
+    : str(config, 'RESEND_API_KEY');
+  if (resendApiKey) {
+    if (!/^re_\w{8,}$/.test(resendApiKey)) {
+      errors.add(
+        'RESEND_API_KEY does not look like a Resend key (re_…) — create one at Resend → API Keys',
+      );
+    }
+    // Resend only sends from a domain verified in its dashboard, so a Gmail
+    // address carried over from the old SMTP setup would fail every send.
+    if (/@(gmail|googlemail)\.com\b/i.test(mailFrom)) {
+      errors.add(
+        'EMAIL_FROM must be on a domain verified in Resend, not a Gmail address (e.g. WebLaud <noreply@weblaud.com>)',
+      );
+    }
+  } else if (!isProduction) {
+    requireValue(config, 'MAIL_HOST', errors);
+    requireValue(config, 'MAIL_USER', errors);
+    requireValue(config, 'MAIL_PASS', errors);
+  }
 
   // Every contact form submission and project estimate is announced here. An
   // unset value used to fall back to a hardcoded address nobody reads.

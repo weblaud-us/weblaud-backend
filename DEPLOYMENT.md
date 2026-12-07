@@ -45,6 +45,11 @@ Production must set:
 - `CORS_ORIGINS` — comma-separated, scheme+host only, no trailing slash. An
   empty value blocks every browser request to the API including the admin
   panel; validation rejects it rather than letting it through.
+- `RESEND_API_KEY` — all mail is sent through Resend. A key with "Sending
+  access" is enough.
+- `EMAIL_FROM` — an address on a domain verified in Resend (Resend → Domains,
+  then add the DNS records it lists). Until the domain shows as verified, every
+  send is rejected.
 - `MAIL_ADMIN` — where contact submissions and estimates are announced.
 - Two distinct `JWT_SECRET` / `JWT_REFRESH_SECRET` values of 32+ characters.
 
@@ -92,7 +97,8 @@ before go-live, then update the server's `.env` (never commit it):
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | IAM → Users → Security credentials | Deactivate the old key before deleting; scope the policy to the one bucket |
 | `CLOUDINARY_API_SECRET` | Cloudinary → Settings → Access Keys | |
 | `GOOGLE_CLIENT_SECRET` | Google Cloud Console → Credentials | |
-| `MAIL_PASS` | Google Account → App passwords | Revoke the old app password |
+| `RESEND_API_KEY` | Resend → API Keys | Create the new key before deleting the old one |
+| `MAIL_PASS` (no longer used) | Google Account → App passwords | Revoke it once mail is going through Resend, and remove `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER` and `MAIL_PASS` from the server |
 | `ADMIN_PASSWORD` | Change via the admin panel | The seed only runs when no admin exists, so editing `.env` does **not** change an existing account |
 | `SESSION_SECRET` (weblaud-site) | Generate a new random value | Already rotated; invalidates existing admin sessions |
 | `JWT_SECRET` / `JWT_REFRESH_SECRET` | Generate new random values | Already rotated; invalidates all issued tokens |

@@ -425,7 +425,7 @@ export class CareerService {
    * rejection...) and records it on the application. Unlike the lead
    * auto-replies this awaits the send and lets a failure throw: an admin who
    * clicked Send needs to know the task never left, and nothing is recorded
-   * unless it did. Replies go to the HR inbox, not MAIL_FROM's no-reply.
+   * unless it did. Replies go to the HR inbox, not EMAIL_FROM's no-reply.
    */
   async emailApplicant(
     id: string,

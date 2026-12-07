@@ -1,21 +1,18 @@
 import { Injectable, Inject, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { Transporter } from 'nodemailer';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as hbs from 'handlebars';
+import type { MailTransport } from './mail-transport';
 
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
 
   constructor(
-    @Inject('MAIL_TRANSPORTER') private transporter: Transporter,
+    @Inject('MAIL_TRANSPORTER') private transporter: MailTransport,
     private config: ConfigService,
   ) {
-    // No verify() here: MailModule's transporter factory already does it once.
-    // Doing it again opened a second SMTP connection on every boot, and Gmail
-    // rate-limits connection attempts.
     this.logger.log('MailService initialized');
   }
 
@@ -62,9 +59,9 @@ export class MailService {
   }) {
     const html = options.template
       ? this.compileTemplate(options.template, options.context)
-      : options.html;
+      : (options.html ?? '');
 
-    // SMTP latency is the one part of a request we cannot see from the outside
+    // Provider latency is the one part of a request we cannot see from the outside
     // and cannot reproduce locally, so every send is timed. `label` is the
     // template name (or "raw") rather than the recipient — addresses do not
     // belong in logs.
@@ -76,13 +73,12 @@ export class MailService {
         to: options.to,
         subject: options.subject,
         html,
-        from: this.config.get('mail.from'),
+        from: this.config.get<string>('mail.from')!,
         ...(options.replyTo ? { replyTo: options.replyTo } : {}),
       });
 
       // Optional chaining because a logging detail must never be what fails a
-      // send: a stubbed transporter (and some SMTP servers on a 250 with no
-      // queue id) resolves without a messageId.
+      // send: a stubbed transporter resolves without a messageId.
       this.logger.log(
         `Sent "${label}" in ${Date.now() - startedAt}ms (messageId=${info?.messageId ?? 'n/a'})`,
       );
