@@ -18,6 +18,8 @@ pnpm run publish:product-insights --env=.env --confirm=weblaud --publish=product
 
 Check the published API and website, each image, product links, sitemap and AI-readable feeds. Clear any affected CDN cache entries where warranted. From the site checkout, run `node scripts/submit-insights-indexnow.mjs <six canonical URLs>` once the live pages and sitemap are ready. Use the verified Google, Bing and Yandex properties for sitemap checks and URL inspection where access permits.
 
+To apply the individual bylines to an earlier copy of the batch, run `pnpm run publish:product-insights --env=.env --confirm=weblaud --sync-authors=product-insights-v1`. This replaces the original company byline and preserves any named bylines already set in the CMS.
+
 If a live regression requires taking these articles down, deactivate the batch. Existing articles are outside this operation.
 
 ```sh

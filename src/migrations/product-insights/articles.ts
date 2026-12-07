@@ -2,16 +2,35 @@ import type { Insight, InsightImage } from '../../modules/insights/schemas/insig
 
 type EditorialImage = Pick<InsightImage, 'alt' | 'caption'> & { file: string };
 type EditorialSection = { heading: string; text: string; image?: EditorialImage };
-type ProductInsight = Pick<Insight, 'slug' | 'title' | 'summary' | 'directAnswer' | 'keyTakeaways' | 'seoTitle' | 'seoDescription'> & {
+type ProductInsight = Pick<Insight, 'slug' | 'title' | 'summary' | 'directAnswer' | 'keyTakeaways' | 'seoTitle' | 'seoDescription' | 'author'> & {
   category: 'Operations' | 'AI & ML';
   relatedProduct: NonNullable<Insight['relatedProduct']>;
   coverImage: EditorialImage;
   content: EditorialSection[];
 };
 
+const AUTHORS = {
+  sakib: {
+    name: 'Sakib Al Jaber',
+    role: 'Lead Software Engineer',
+    avatarUrl: 'https://res.cloudinary.com/dh3gacfhp/image/upload/v1786385531/team-avatars/cb7a064a-afc5-45af-bdc1-f5dbe98fa0d8-sakib_w.png',
+  },
+  kazi: {
+    name: 'Kazi Md. Arif Ishtique',
+    role: 'Senior Software Engineer',
+    avatarUrl: 'https://res.cloudinary.com/dh3gacfhp/image/upload/v1786385534/team-avatars/b7ec166a-e8e0-4567-8b9b-c77e1ee8f8dc-ishtique.png',
+  },
+  jubayed: {
+    name: 'Jubayed Islam',
+    role: 'Software Engineer',
+    avatarUrl: 'https://res.cloudinary.com/dh3gacfhp/image/upload/v1786385539/team-avatars/0307d26b-6b7b-418a-85a6-063820296250-Jubayed.png',
+  },
+} satisfies Record<string, Insight['author']>;
+
 export const PRODUCT_INSIGHTS: ProductInsight[] = [
   {
     "slug": "ai-receptionist-dental-practices-missed-calls",
+    author: AUTHORS.sakib,
     "title": "AI Receptionist for Dental Practices: How LaudLine Handles Missed Calls",
     "seoTitle": "AI Receptionist for Dental Practices | LaudLine",
     "summary": "See how a dental AI receptionist can cover busy lines and after-hours calls, help book consultations and hand enquiries back to your front desk.",
@@ -63,6 +82,7 @@ export const PRODUCT_INSIGHTS: ProductInsight[] = [
   },
   {
     "slug": "cliniko-appointment-booking-laudline",
+    author: AUTHORS.kazi,
     "title": "Cliniko Appointment Booking with LaudLine: From Missed Call to Consultation",
     "seoTitle": "Cliniko Appointment Booking with LaudLine | Weblaud",
     "summary": "Follow a missed dental call from Ava’s greeting to a Cliniko booking. Includes a setup checklist and test cases for the front desk.",
@@ -114,6 +134,7 @@ export const PRODUCT_INSIGHTS: ProductInsight[] = [
   },
   {
     "slug": "ai-dental-receptionist-cost",
+    author: AUTHORS.kazi,
     "title": "How Much Does an AI Dental Receptionist Cost? LaudLine Pricing Explained",
     "seoTitle": "AI Dental Receptionist Cost and LaudLine Pricing",
     "summary": "Compare LaudLine’s monthly price, onboarding, included minutes and overage in Australia, the UK and Ireland. See what to check before a pilot.",
@@ -160,6 +181,7 @@ export const PRODUCT_INSIGHTS: ProductInsight[] = [
   },
   {
     "slug": "bangla-ai-customer-support-facebook-shops",
+    author: AUTHORS.jubayed,
     "title": "Bangla AI Customer Support for Facebook Shops: A Guide to LaudeAI",
     "seoTitle": "Bangla AI Customer Support for Facebook Shops | LaudeAI",
     "summary": "Set up Bangla and Banglish support for a Bangladesh Facebook shop using your product catalogue, delivery rules and Telegram handovers.",
@@ -211,6 +233,7 @@ export const PRODUCT_INSIGHTS: ProductInsight[] = [
   },
   {
     "slug": "facebook-messenger-orders-telegram-approvals",
+    author: AUTHORS.jubayed,
     "title": "How to Manage Facebook Messenger Orders with LaudeAI and Telegram Approvals",
     "seoTitle": "Facebook Messenger Orders and Telegram Approvals | LaudeAI",
     "summary": "Give your Bangladesh Facebook shop a clear order flow in Messenger. Collect order details, confirm with the owner and handle exceptions in Telegram.",
@@ -262,6 +285,7 @@ export const PRODUCT_INSIGHTS: ProductInsight[] = [
   },
   {
     "slug": "ai-receptionist-roi",
+    author: AUTHORS.sakib,
     "title": "AI Receptionist ROI: How to Cut Costs and Recover Revenue from Missed Calls",
     "seoTitle": "AI Receptionist ROI: Cost Savings and Recovered Revenue",
     "summary": "Calculate AI receptionist ROI using avoidable costs, additional attended appointments, monthly fees and onboarding. Includes a dental practice example.",

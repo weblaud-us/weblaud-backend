@@ -22,6 +22,7 @@ const { values } = parseArgs({
     stage: { type: 'string' },
     publish: { type: 'string' },
     rollback: { type: 'string' },
+    'sync-authors': { type: 'string' },
   },
 });
 const assetsDirectory = resolve(__dirname, '../src/migrations/product-insights/images');
@@ -41,7 +42,6 @@ function articleData(article: Article, images: Map<string, string>) {
 
   return {
     ...article,
-    author: { name: 'Weblaud LLC', role: 'Editorial team' },
     readTime: `${Math.ceil(article.content.map(({ text }) => text).join(' ').split(/\s+/).length / 200)} min read`,
     publishedAt: new Date().toISOString(),
     isActive: false,
@@ -82,10 +82,11 @@ async function dryRun() {
 }
 
 async function main() {
-  const batch = values.stage ?? values.publish ?? values.rollback;
-  const operationCount = [values.stage, values.publish, values.rollback].filter(Boolean).length;
-  if (operationCount > 1 || (batch && !/^[a-zA-Z0-9-]{8,80}$/.test(batch))) {
-    throw new Error('Pass one of --stage, --publish or --rollback with a batch ID.');
+  const operations = [values.stage, values.publish, values.rollback, values['sync-authors']]
+    .filter((value) => value !== undefined);
+  const [batch] = operations;
+  if (operations.length > 1 || (batch !== undefined && !/^[a-zA-Z0-9-]{8,80}$/.test(batch))) {
+    throw new Error('Pass one of --stage, --publish, --rollback or --sync-authors with a batch ID.');
   }
 
   const assets = !batch || values.stage ? await dryRun() : undefined;
@@ -104,7 +105,7 @@ async function main() {
   try {
     const model = connection.model(Insight.name, InsightSchema);
     const target = { slug: { $in: slugs } };
-    const existing = await model.find(target).select('slug isActive publishedAt +editorialBatchId').lean();
+    const existing = await model.find(target).select('slug isActive publishedAt author +editorialBatchId').lean();
     console.log(`Database ${connection.name}: ${existing.length} matching records.`);
 
     if (!batch) {
@@ -196,6 +197,18 @@ async function main() {
     } else if (values.rollback) {
       const result = await model.updateMany({ ...batchFilter, isActive: true }, { $set: { isActive: false } });
       console.log(`Deactivated ${result.modifiedCount} articles in batch ${batch}.`);
+    } else if (values['sync-authors']) {
+      if (existing.length !== slugs.length || existing.some((article) => article.editorialBatchId !== batch)) {
+        throw new Error('All six slugs must belong to the specified batch before changing bylines.');
+      }
+      for (const { slug, author } of PRODUCT_INSIGHTS) {
+        const result = await model.updateOne(
+          { slug, editorialBatchId: batch, 'author.name': 'Weblaud LLC', 'author.role': 'Editorial team' },
+          { $set: { author } },
+          { runValidators: true },
+        );
+        console.log(`${slug}: ${result.modifiedCount ? author.name : 'existing byline preserved'}`);
+      }
     }
   } finally {
     await connection.close();
