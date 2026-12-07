@@ -10,6 +10,29 @@ export enum InsightCategory {
   OPERATIONS = 'Operations',
 }
 
+export const INSIGHT_PRODUCTS = ['laudline', 'laudeai'] as const;
+export type InsightProduct = (typeof INSIGHT_PRODUCTS)[number];
+
+@Schema({ _id: false })
+export class InsightImage {
+  @Prop({ required: true, trim: true })
+  url: string;
+
+  @Prop({ required: true, trim: true })
+  alt: string;
+
+  @Prop({ trim: true })
+  caption?: string;
+
+  @Prop({ required: true, min: 1 })
+  width: number;
+
+  @Prop({ required: true, min: 1 })
+  height: number;
+}
+
+const InsightImageSchema = SchemaFactory.createForClass(InsightImage);
+
 class InsightAuthor {
   @Prop({ required: true })
   name: string;
@@ -27,6 +50,9 @@ class InsightContentSection {
 
   @Prop({ required: true })
   text: string;
+
+  @Prop({ type: InsightImageSchema })
+  image?: InsightImage;
 }
 
 @Schema({ timestamps: true })
@@ -39,6 +65,18 @@ export class Insight {
 
   @Prop({ required: true })
   summary: string;
+
+  @Prop({ type: InsightImageSchema })
+  coverImage?: InsightImage | null;
+
+  @Prop({ trim: true })
+  seoTitle?: string;
+
+  @Prop({ trim: true })
+  seoDescription?: string;
+
+  @Prop({ type: String, enum: INSIGHT_PRODUCTS })
+  relatedProduct?: InsightProduct | null;
 
   @Prop({ required: true, enum: InsightCategory })
   category: InsightCategory;
@@ -63,6 +101,9 @@ export class Insight {
 
   @Prop({ default: true })
   isActive: boolean;
+
+  @Prop({ select: false })
+  editorialBatchId?: string;
 }
 
 export const InsightSchema = SchemaFactory.createForClass(Insight);
