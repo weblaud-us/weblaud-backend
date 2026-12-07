@@ -1,3 +1,5 @@
+import { REMAINING_ARCHIVE_MEDIA } from './remaining';
+
 export const ARCHIVE_INSIGHT_MEDIA = [
   {
     "id": "6a7a0f2b467549693597ba49",
@@ -130,5 +132,6 @@ export const ARCHIVE_INSIGHT_MEDIA = [
         "caption": "Prototype the screen or integration with the hardest device requirements first."
       }
     ]
-  }
+  },
+  ...REMAINING_ARCHIVE_MEDIA,
 ];

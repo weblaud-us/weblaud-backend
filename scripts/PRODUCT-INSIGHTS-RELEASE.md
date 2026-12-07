@@ -26,6 +26,17 @@ If a live regression requires taking these articles down, deactivate the batch. 
 pnpm run publish:product-insights --env=.env --confirm=weblaud --rollback=product-insights-v1
 ```
 
+## Add pictures to existing Insights posts from a local checkout
+
+The live site already reads article images from the database. From the local backend checkout, use the configured production environment file to preview the image backfill and apply it. This uses the existing media provider and production MongoDB, so the change appears without rebuilding the public site.
+
+```sh
+npm run backfill:insight-media -- --env=.env.prod
+npm run backfill:insight-media -- --env=.env.prod --confirm=weblaud --apply
+```
+
+The backfill fills empty slots on the published posts listed in the archive manifest. It keeps existing pictures, bylines, URLs and publication dates.
+
 ## Image direction
 
 Built-in ImageGen created the six covers as wide editorial photographs with natural light, a subject centred for landscape crops, and no legible text, branding overlays, watermarks, personal data or software mockups.
