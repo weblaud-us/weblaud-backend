@@ -38,6 +38,7 @@
     "sync:indexes:local": "node scripts/local.js ts-node -r tsconfig-paths/register scripts/sync-indexes.ts",
     "seed:case-studies": "ts-node -r tsconfig-paths/register scripts/seed-case-studies.ts",
     "publish:product-insights": "ts-node -r tsconfig-paths/register scripts/publish-product-insights.ts",
+    "backfill:insight-media": "ts-node -r tsconfig-paths/register scripts/backfill-insight-media.ts",
     "seed:case-studies:local": "node scripts/local.js ts-node -r tsconfig-paths/register scripts/seed-case-studies.ts",
     "migrate:publication:local": "node scripts/local.js ts-node -r tsconfig-paths/register scripts/migrate-publication.ts",
     "seed:portal-demo": "ts-node -r tsconfig-paths/register scripts/seed-portal-demo.ts",
