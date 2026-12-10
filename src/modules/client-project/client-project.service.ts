@@ -256,8 +256,8 @@ export class ClientProjectService {
    * InvoiceService each time a payment settles (in full or in part), never
    * from a user-facing action directly.
    */
-  async increaseBudgetSpent(id: string, amount: number): Promise<void> {
-    await this.adjustBudgetSpent(id, amount);
+  async increaseBudgetSpent(id: string, amount: number, session?: import('mongoose').ClientSession): Promise<void> {
+    await this.adjustBudgetSpent(id, amount, session);
   }
 
   /**
@@ -270,11 +270,13 @@ export class ClientProjectService {
    * surgery. See the audit's finding on budget.spent for the reconciliation
    * script this pairs with.
    */
-  async adjustBudgetSpent(id: string, delta: number): Promise<void> {
-    await this.model.updateOne(
+  async adjustBudgetSpent(id: string, delta: number, session?: import('mongoose').ClientSession): Promise<void> {
+    const result = await this.model.updateOne(
       { _id: id },
       { $inc: { 'budget.spent': delta } },
+      { session },
     );
+    if (session && !result.matchedCount) throw new NotFoundException('Project not found');
   }
 
   /**

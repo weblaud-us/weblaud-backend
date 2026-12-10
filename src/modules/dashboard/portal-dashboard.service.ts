@@ -200,7 +200,7 @@ export function buildSummary(src: AttentionSources): PortalAttentionSummary {
     unpaidInvoices: group(unpaid, (i) => ({
       _id: String(i._id),
       title: `Invoice ${i.number}`,
-      meta: `${money(owed(i), i.currency)} due ${dateFmt.format(new Date(i.dueDate))}`,
+      meta: `${money(owed(i), i.currency)} due ${i.dueOnReceipt ? 'upon receipt' : dateFmt.format(new Date(i.dueDate))}`,
       link: linkFor(i, 'invoices'),
     })),
     overdueInvoices: group(overdue, (i) => ({

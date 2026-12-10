@@ -44,248 +44,188 @@ function sessionEvent(
 }
 
 describe('PaymentService', () => {
+  const actor = {
+    _id: 'user1',
+    role: Role.USER,
+    orgRole: OrgRole.CLIENT_ADMIN,
+  };
+  const returnUrl = 'https://weblaud.com/portal/pay/invoice/token';
+  const openInvoice = {
+    status: InvoiceStatus.PARTIALLY_PAID,
+    total: 1000,
+    currency: 'USD',
+    number: 'INV-2026-00001',
+    project: PROJECT_ID,
+  };
   let service: PaymentService;
-  let model: {
-    findOne: jest.Mock;
-    findOneAndUpdate: jest.Mock;
-    find: jest.Mock;
-    create: jest.Mock;
-    updateOne: jest.Mock;
+  const model = { updateOne: jest.fn() };
+  const invoices = {
+    settleStripePayment: jest.fn(),
+    findPayableRaw: jest.fn(),
+    findByPayToken: jest.fn(),
+    acceptsCard: jest.fn(),
+    getBalanceDue: jest.fn(),
+    findOne: jest.fn(),
+    paymentPageUrl: jest.fn(),
+    getPaymentOptions: jest.fn(),
   };
-  let invoices: {
-    settleStripePayment: jest.Mock;
-    findAccessibleRaw: jest.Mock;
-    getBalanceDue: jest.Mock;
-    findOne: jest.Mock;
-  };
-  let auditLog: { record: jest.Mock };
-  let notifier: { notifyNew: jest.Mock };
-  let stripe: {
-    checkout: {
-      sessions: { create: jest.Mock; retrieve: jest.Mock; expire: jest.Mock };
-    };
-  };
+  const checkout = { withLock: jest.fn(), open: jest.fn(), status: jest.fn() };
+  const auditLog = { record: jest.fn() };
+  const notifier = { notifyNew: jest.fn() };
 
   beforeEach(() => {
-    model = {
-      findOne: jest.fn().mockResolvedValue(null),
-      findOneAndUpdate: jest.fn().mockResolvedValue(paymentDoc()),
-      find: jest.fn().mockResolvedValue([]),
-      create: jest.fn().mockResolvedValue({}),
-      updateOne: jest.fn().mockResolvedValue({}),
-    };
-    invoices = {
-      settleStripePayment: jest.fn().mockResolvedValue('settled'),
-      findAccessibleRaw: jest.fn().mockResolvedValue({
-        status: InvoiceStatus.SENT,
-        total: 1000,
-        currency: 'USD',
-        number: 'INV-2026-00001',
-        project: PROJECT_ID,
-      }),
-      getBalanceDue: jest.fn().mockResolvedValue(1000),
-      findOne: jest.fn().mockResolvedValue({
-        number: 'INV-2026-00001',
-        createdBy: 'admin1',
-      }),
-    };
-    auditLog = { record: jest.fn().mockResolvedValue(undefined) };
-    notifier = { notifyNew: jest.fn().mockResolvedValue(undefined) };
-
-    const config = {
-      get: jest.fn((key: string) =>
-        ({
-          'stripe.secretKey': 'sk_test_dummy',
-          'stripe.webhookSecret': 'whsec_dummy',
-          'portal.baseUrl': 'https://weblaud.com/portal',
-        })[key],
-      ),
-    };
-
+    jest.resetAllMocks();
+    invoices.findPayableRaw.mockResolvedValue(openInvoice);
+    invoices.findByPayToken.mockResolvedValue(openInvoice);
+    invoices.findOne.mockResolvedValue({ ...openInvoice, createdBy: 'admin1' });
+    invoices.acceptsCard.mockResolvedValue(true);
+    invoices.getBalanceDue.mockResolvedValue(400);
+    invoices.paymentPageUrl.mockResolvedValue(returnUrl);
+    invoices.getPaymentOptions.mockResolvedValue({
+      bank: false,
+      links: [{ method: 'card' }],
+    });
+    checkout.withLock.mockImplementation((_id, work) => work(openInvoice));
+    checkout.open.mockResolvedValue({ url: 'https://stripe.example/checkout' });
+    const config = new ConfigService({
+      stripe: { secretKey: 'sk_test_dummy', webhookSecret: 'whsec_dummy' },
+    });
     service = new PaymentService(
       model as never,
       invoices as never,
-      config as unknown as ConfigService,
+      config,
       auditLog as never,
       notifier as never,
+      checkout as never,
     );
-
-    stripe = {
-      checkout: {
-        sessions: {
-          create: jest
-            .fn()
-            .mockResolvedValue({ id: 'cs_new', url: 'https://stripe/x' }),
-          retrieve: jest.fn(),
-          expire: jest.fn().mockResolvedValue({}),
-        },
-      },
-    };
-    (service as unknown as { stripe: unknown }).stripe = stripe;
   });
 
-  describe('webhook', () => {
-    it('ignores a completed-but-unpaid session (delayed payment method)', async () => {
-      await service.handleEvent(
-        sessionEvent('checkout.session.completed', {
-          payment_status: 'unpaid',
-        }),
-      );
-      expect(model.findOneAndUpdate).not.toHaveBeenCalled();
-      expect(invoices.settleStripePayment).not.toHaveBeenCalled();
-    });
-
-    it('settles on async_payment_succeeded', async () => {
-      await service.handleEvent(
-        sessionEvent('checkout.session.async_payment_succeeded', {}),
-      );
-      expect(invoices.settleStripePayment).toHaveBeenCalledWith(
-        INVOICE_ID,
-        1000,
-      );
-    });
-
-    it('records the payment, settles the invoice, then marks the payment settled', async () => {
-      const payment = paymentDoc();
-      model.findOneAndUpdate.mockResolvedValue(payment);
-
-      await service.handleEvent(sessionEvent('checkout.session.completed', {}));
-
-      expect(model.findOneAndUpdate).toHaveBeenCalledWith(
-        { providerRef: 'cs_1' },
-        expect.objectContaining({ status: PaymentStatus.SUCCEEDED }),
-        { upsert: true, new: true },
-      );
-      expect(payment.settledAt).toBeInstanceOf(Date);
-      expect(payment.save).toHaveBeenCalled();
-      expect(payment.needsRefund).toBe(false);
-    });
-
-    it('skips a redelivery of an already-settled payment', async () => {
-      model.findOne.mockResolvedValue(paymentDoc({ settledAt: new Date() }));
-
-      await service.handleEvent(sessionEvent('checkout.session.completed', {}));
-
-      expect(invoices.settleStripePayment).not.toHaveBeenCalled();
-    });
-
-    it('retries settlement when an earlier delivery recorded SUCCEEDED but never settled', async () => {
-      model.findOne.mockResolvedValue(
-        paymentDoc({ status: PaymentStatus.SUCCEEDED, settledAt: undefined }),
-      );
-
-      await service.handleEvent(sessionEvent('checkout.session.completed', {}));
-
-      expect(invoices.settleStripePayment).toHaveBeenCalled();
-    });
-
-    it('leaves settledAt unset when settlement throws, so Stripe retries', async () => {
-      const payment = paymentDoc();
-      model.findOneAndUpdate.mockResolvedValue(payment);
-      invoices.settleStripePayment.mockRejectedValue(new Error('db down'));
-
-      await expect(
-        service.handleEvent(sessionEvent('checkout.session.completed', {})),
-      ).rejects.toThrow('db down');
-      expect(payment.settledAt).toBeUndefined();
-    });
-
-    it.each(['duplicate', 'void'] as const)(
-      'flags a %s payment for refund, audits it and alerts the admin instead of swallowing it',
-      async (outcome) => {
-        const payment = paymentDoc();
-        model.findOneAndUpdate.mockResolvedValue(payment);
-        invoices.settleStripePayment.mockResolvedValue(outcome);
-
-        await service.handleEvent(
-          sessionEvent('checkout.session.completed', {}),
-        );
-
-        expect(payment.needsRefund).toBe(true);
-        expect(payment.settledAt).toBeInstanceOf(Date);
-        expect(auditLog.record).toHaveBeenCalledWith(
-          expect.objectContaining({
-            action: 'payment.needs_refund',
-            meta: expect.objectContaining({ reason: outcome }) as unknown,
-          }),
-        );
-        expect(notifier.notifyNew).toHaveBeenCalledWith(
-          expect.objectContaining({ kind: 'payment that needs a refund' }),
-        );
-      },
+  it.each([
+    'checkout.session.completed',
+    'checkout.session.async_payment_succeeded',
+  ])('settles %s using the reported currency', async (type) => {
+    await service.handleEvent(
+      sessionEvent(type, { currency: 'jpy', amount_total: 500 }),
     );
-
-    it('marks a pending payment failed when its session expires', async () => {
-      await service.handleEvent(
-        sessionEvent('checkout.session.expired', { payment_status: 'unpaid' }),
-      );
-      expect(model.updateOne).toHaveBeenCalledWith(
-        { providerRef: 'cs_1', status: PaymentStatus.PENDING },
-        { status: PaymentStatus.FAILED },
-      );
-    });
+    expect(invoices.settleStripePayment).toHaveBeenCalledWith(
+      INVOICE_ID,
+      'cs_1',
+      500,
+      'JPY',
+    );
   });
 
-  describe('createCheckoutSession', () => {
-    const clientAdmin = {
-      _id: 'u1',
-      role: Role.USER,
-      orgRole: OrgRole.CLIENT_ADMIN,
-    };
+  it('waits for delayed settlement before applying an unpaid completion', async () => {
+    await service.handleEvent(
+      sessionEvent('checkout.session.completed', { payment_status: 'unpaid' }),
+    );
+    expect(invoices.settleStripePayment).not.toHaveBeenCalled();
+  });
 
-    it('charges the remaining balance and returns to an existing portal page', async () => {
-      invoices.findAccessibleRaw.mockResolvedValue({
-        status: InvoiceStatus.PARTIALLY_PAID,
-        total: 1000,
-        currency: 'USD',
-        number: 'INV-2026-00001',
-        project: PROJECT_ID,
+  it.each([
+    'checkout.session.expired',
+    'checkout.session.async_payment_failed',
+  ])('marks a pending attempt as failed for %s', async (type) => {
+    await service.handleEvent(sessionEvent(type, {}));
+    expect(model.updateOne).toHaveBeenCalledWith(
+      { providerRef: 'cs_1', status: PaymentStatus.PENDING },
+      { status: PaymentStatus.FAILED },
+    );
+  });
+
+  it.each(['duplicate', 'void', 'amount_mismatch'])(
+    'alerts staff to reconcile a %s charge',
+    async (reason) => {
+      invoices.settleStripePayment.mockResolvedValue({
+        reason,
+        payment: paymentDoc({ needsRefund: true }),
       });
-      invoices.getBalanceDue.mockResolvedValue(400);
-
-      await service.createCheckoutSession(INVOICE_ID, clientAdmin);
-
-      const args = stripe.checkout.sessions.create.mock.calls[0][0];
-      expect(args.line_items[0].price_data.unit_amount).toBe(40000);
-      expect(args.success_url).toBe(
-        `https://weblaud.com/portal/projects/${PROJECT_ID}/billing/invoices?paid=1`,
+      await service.handleEvent(sessionEvent('checkout.session.completed', {}));
+      expect(auditLog.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'payment.needs_refund' }),
       );
-    });
+      expect(notifier.notifyNew).toHaveBeenCalledTimes(1);
+    },
+  );
 
-    it('expires an earlier open checkout before creating a new one', async () => {
-      const earlier = paymentDoc({
-        providerRef: 'cs_old',
-        status: PaymentStatus.PENDING,
-      });
-      model.find.mockResolvedValue([earlier]);
-      stripe.checkout.sessions.retrieve.mockResolvedValue({ status: 'open' });
+  it('propagates a settlement failure so Stripe can retry', async () => {
+    invoices.settleStripePayment.mockRejectedValue(new Error('db down'));
+    await expect(
+      service.handleEvent(sessionEvent('checkout.session.completed', {})),
+    ).rejects.toThrow('db down');
+  });
 
-      await service.createCheckoutSession(INVOICE_ID, clientAdmin);
+  it('shares checkout coordination and the return page between signed-in and guest payers', async () => {
+    await service.createCheckoutSession(INVOICE_ID, actor);
+    await service.createPublicCheckoutSession(INVOICE_ID, 'token');
+    expect(checkout.withLock).toHaveBeenCalledTimes(2);
+    const charge = {
+      amount: 40000,
+      currency: 'USD',
+      returnUrl,
+      description: expect.stringContaining('remaining balance'),
+    };
+    expect(checkout.open).toHaveBeenNthCalledWith(1, openInvoice, charge);
+    expect(checkout.open).toHaveBeenNthCalledWith(2, openInvoice, charge);
+  });
 
-      expect(stripe.checkout.sessions.expire).toHaveBeenCalledWith('cs_old');
-      expect(earlier.status).toBe(PaymentStatus.FAILED);
-      expect(stripe.checkout.sessions.create).toHaveBeenCalled();
-    });
+  it('refuses a signed-in viewer before touching checkout state', async () => {
+    await expect(
+      service.createCheckoutSession(INVOICE_ID, {
+        _id: actor._id,
+        role: Role.USER,
+      }),
+    ).rejects.toThrow('Only a client admin');
+    expect(checkout.withLock).not.toHaveBeenCalled();
+  });
 
-    it('refuses a new checkout while an earlier one has already completed', async () => {
-      model.find.mockResolvedValue([
-        paymentDoc({ providerRef: 'cs_old', status: PaymentStatus.PENDING }),
-      ]);
-      stripe.checkout.sessions.retrieve.mockResolvedValue({
-        status: 'complete',
-      });
-
+  it.each([InvoiceStatus.DRAFT, InvoiceStatus.VOID, InvoiceStatus.PAID])(
+    'will not create a checkout for %s invoices',
+    async (status) => {
+      invoices.findByPayToken.mockResolvedValue({ ...openInvoice, status });
       await expect(
-        service.createCheckoutSession(INVOICE_ID, clientAdmin),
-      ).rejects.toBeInstanceOf(BadRequestException);
-      expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
-    });
+        service.createPublicCheckoutSession(INVOICE_ID, 'token'),
+      ).rejects.toThrow(BadRequestException);
+      expect(checkout.open).not.toHaveBeenCalled();
+    },
+  );
 
-    it('refuses when nothing is left to pay', async () => {
-      invoices.getBalanceDue.mockResolvedValue(0);
-      await expect(
-        service.createCheckoutSession(INVOICE_ID, clientAdmin),
-      ).rejects.toBeInstanceOf(BadRequestException);
+  it('refuses an unavailable card method or balance', async () => {
+    invoices.acceptsCard.mockResolvedValue(false);
+    await expect(
+      service.createCheckoutSession(INVOICE_ID, actor),
+    ).rejects.toThrow('Card payment is unavailable');
+    invoices.acceptsCard.mockResolvedValue(true);
+    invoices.getBalanceDue.mockResolvedValue(0);
+    await expect(
+      service.createCheckoutSession(INVOICE_ID, actor),
+    ).rejects.toThrow('Card payment is unavailable');
+    expect(checkout.open).not.toHaveBeenCalled();
+  });
+
+  it('uses the live balance and hides alternate links while a payment is pending', async () => {
+    invoices.getPaymentOptions.mockResolvedValue({
+      links: [
+        { method: 'card' },
+        { method: 'wise', url: 'https://wise.com/pay/me/company' },
+      ],
     });
+    checkout.status.mockResolvedValue('pending');
+    await expect(
+      service.findPublicInvoice(INVOICE_ID, 'token'),
+    ).resolves.toEqual({
+      number: openInvoice.number,
+      currency: 'USD',
+      amountDue: 400,
+      state: 'open',
+      cardAvailable: true,
+      checkout: 'pending',
+      links: [],
+    });
+    expect(invoices.getPaymentOptions).toHaveBeenCalledWith(
+      openInvoice,
+      400,
+      'checkout',
+    );
   });
 });

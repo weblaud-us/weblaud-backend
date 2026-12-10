@@ -24,6 +24,14 @@ export class Organization {
   @Prop({ default: 'USD' })
   defaultCurrency: string;
 
+  /**
+   * The client's part of its invoice numbers: "SN" gives WL-SN-001. Filled in
+   * from the name on the first invoice if nobody has set it — see
+   * OrganizationService.ensureInvoiceCode.
+   */
+  @Prop({ default: '', trim: true, uppercase: true })
+  invoiceCode: string;
+
   @Prop({ default: '' })
   notes: string;
 
@@ -32,3 +40,8 @@ export class Organization {
 }
 
 export const OrganizationSchema = SchemaFactory.createForClass(Organization);
+
+OrganizationSchema.index({ invoiceCode: 1 }, {
+  unique: true,
+  partialFilterExpression: { invoiceCode: { $gt: '' } },
+});

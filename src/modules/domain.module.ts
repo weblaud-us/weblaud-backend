@@ -32,7 +32,9 @@ import { ContractModule } from './contract/contract.module';
 import { ChangeRequestModule } from './change-request/change-request.module';
 import { ApprovalModule } from './approval/approval.module';
 import { InvoiceModule } from './invoice/invoice.module';
+import { InvoiceSettingsModule } from './invoice-settings/invoice-settings.module';
 import { PaymentModule } from './payment/payment.module';
+import { FinanceModule } from './finance/finance.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { FeatureModule } from './feature/feature.module';
@@ -78,7 +80,9 @@ import { MonitoringModule } from './monitoring/monitoring.module';
     ChangeRequestModule,
     ApprovalModule,
     InvoiceModule,
+    InvoiceSettingsModule,
     PaymentModule,
+    FinanceModule,
     AnalyticsModule,
     DashboardModule,
     FeatureModule,

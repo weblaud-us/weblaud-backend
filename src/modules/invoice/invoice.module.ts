@@ -4,6 +4,7 @@ import { InvoiceController } from './invoice.controller';
 import { PortalInvoiceController } from './portal-invoice.controller';
 import { InvoiceProjectController } from './invoice-project.controller';
 import { InvoiceService } from './invoice.service';
+import { InvoiceCheckoutService } from './invoice-checkout.service';
 import { InvoiceSchedulerService } from './invoice-scheduler.service';
 import { Invoice, InvoiceSchema } from './schemas/invoice.schema';
 import {
@@ -19,6 +20,8 @@ import { UsersModule } from 'src/modules/users/users.module';
 import { NotificationModule } from 'src/modules/notification/notification.module';
 import { AuditLogModule } from 'src/modules/audit-log/audit-log.module';
 import { CounterModule } from 'src/modules/counter/counter.module';
+import { OrganizationModule } from 'src/modules/organization/organization.module';
+import { InvoiceSettingsModule } from 'src/modules/invoice-settings/invoice-settings.module';
 
 @Module({
   imports: [
@@ -43,13 +46,15 @@ import { CounterModule } from 'src/modules/counter/counter.module';
     NotificationModule,
     AuditLogModule,
     CounterModule,
+    OrganizationModule,
+    InvoiceSettingsModule,
   ],
   controllers: [
     InvoiceController,
     PortalInvoiceController,
     InvoiceProjectController,
   ],
-  providers: [InvoiceService, InvoiceSchedulerService],
-  exports: [InvoiceService],
+  providers: [InvoiceService, InvoiceCheckoutService, InvoiceSchedulerService],
+  exports: [InvoiceService, InvoiceCheckoutService],
 })
 export class InvoiceModule {}

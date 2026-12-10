@@ -54,9 +54,22 @@ import {
   ProjectFileSchema,
 } from '../src/modules/file/schemas/project-file.schema';
 import {
+  FinanceAudit,
+  FinanceAuditSchema,
+} from '../src/modules/finance/schemas/finance-audit.schema';
+import {
+  FinanceEntry,
+  FinanceEntrySchema,
+} from '../src/modules/finance/schemas/finance-entry.schema';
+import {
+  FinancePerson,
+  FinancePersonSchema,
+} from '../src/modules/finance/schemas/finance-person.schema';
+import {
   Invoice,
   InvoiceSchema,
 } from '../src/modules/invoice/schemas/invoice.schema';
+import { Organization, OrganizationSchema } from '../src/modules/organization/schemas/organization.schema';
 import {
   Notification,
   NotificationSchema,
@@ -94,8 +107,12 @@ const MODELS: Array<[string, Schema]> = [
   [Contract.name, ContractSchema],
   [Feature.name, FeatureSchema],
   [ProjectFile.name, ProjectFileSchema],
+  [FinanceAudit.name, FinanceAuditSchema],
+  [FinanceEntry.name, FinanceEntrySchema],
+  [FinancePerson.name, FinancePersonSchema],
   [Invoice.name, InvoiceSchema],
   [Notification.name, NotificationSchema],
+  [Organization.name, OrganizationSchema],
   [Payment.name, PaymentSchema],
   [ProjectUpdate.name, ProjectUpdateSchema],
   [Task.name, TaskSchema],

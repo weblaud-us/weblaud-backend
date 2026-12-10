@@ -59,6 +59,25 @@ Generate a secret:
 node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 ```
 
+## Invoice rollout
+
+Before enabling invoice checkout, run `pnpm audit:invoices` against the target database. The audit reports ownership mismatches, historical amount discrepancies, duplicate invoice codes, and unsettled legacy Stripe records without writing data. Resolve duplicate codes before `pnpm sync:indexes --apply`. Payment settlement uses MongoDB transactions, so the billing database must be a replica set or sharded cluster.
+
+The dashboard nginx configuration disables raw request logging on guest payment URLs. On the API ingress, apply the equivalent policy to `/api/v1/public/invoices/` and retain the existing upstream and forwarded headers. After deploying both apps, verify an issued PDF through Stripe test checkout and inspect the invoice ledger and project budget after delivering the same webhook twice.
+
+## Finance rollout
+
+Finance (`/cpadmin/finance`, `/portal/finance`) writes each change and its history row in one MongoDB transaction, so it needs a replica set too (Atlas is one). Nobody has access until an admin gives it, admins included.
+
+1. Deploy the backend, then run `pnpm sync:indexes` (dry run) and `pnpm sync:indexes --apply`.
+2. Deploy the dashboard.
+3. On People, choose **Edit** on each staff member and set **Finance access** (Can edit / Can view). Invite anyone without an account as Staff first. Every change shows in Finance → History.
+4. Stop editing the Google Sheet and download it as `.xlsx`. Keep the file out of git (`*.xlsx` is ignored).
+5. `pnpm import:finance "path/to/sheet.xlsx"` is a dry run against the database in `.env` and prints the database it uses. It compares 63 totals with the sheet's own and lists anything to fix. When it says the sheet is ready, run it again with `--apply`. It refuses to write if Finance already has entries.
+6. Compare Finance → Overview with the sheet, then make the sheet view-only.
+
+The history can't be changed or deleted through the app. Anyone with the database password still can, so keep that to one or two people.
+
 ## Mail templates
 
 `.hbs` templates are copied into `dist/` by the `assets` entry in
@@ -67,6 +86,7 @@ If you change the build pipeline, verify they survive:
 
 ```bash
 ls dist/modules/mail/templates/
+ls dist/modules/invoice/pdf/fonts/   # invoice PDFs fail without these
 ```
 
 An empty result means every email will throw at send time.

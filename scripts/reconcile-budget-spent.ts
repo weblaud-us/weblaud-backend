@@ -52,7 +52,7 @@ async function bootstrap() {
     const projectModel = app.get<Model<any>>(getModelToken(ClientProject.name));
 
     const paidRows = await paymentModel.aggregate<PaidByProject>([
-      { $match: { status: PaymentStatus.SUCCEEDED } },
+      { $match: { status: PaymentStatus.SUCCEEDED, needsRefund: { $ne: true } } },
       {
         $lookup: {
           from: 'invoices',

@@ -45,6 +45,10 @@ id_rsa*
 /uploads
 public/uploads/
 
+# --- The company's accounts ---
+# scripts/import-finance.ts reads them from a spreadsheet. Never commit one.
+*.xlsx
+
 # --- Logs (PM2 writes ./logs per ecosystem.config.js) ---
 logs
 *.log

@@ -7,7 +7,10 @@ export class InvoiceProjectController {
   constructor(private readonly service: InvoiceService) {}
 
   @Get()
-  findForProject(@Param('projectId') projectId: string, @Req() req) {
-    return this.service.findForProject(projectId, req.user);
+  async findForProject(@Param('projectId') projectId: string, @Req() req) {
+    return this.service.withPayLinks(
+      await this.service.findForProject(projectId, req.user),
+      req.user,
+    );
   }
 }
