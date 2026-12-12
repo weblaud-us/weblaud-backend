@@ -28,6 +28,10 @@ export class CreateContactDto {
   @MaxLength(100)
   lastName: string;
 
+  @IsOptional()
+  @IsIn(['direct', 'agency'])
+  inquiryType?: 'direct' | 'agency';
+
   @IsEmail()
   @MaxLength(254)
   email: string;

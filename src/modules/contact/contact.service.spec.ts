@@ -57,6 +57,30 @@ describe('ContactService', () => {
     expect(model.create).toHaveBeenCalledWith(VALID_DTO);
   });
 
+  it('preserves the agency classification in the inbox and confirmation', async () => {
+    await service.submit({ ...VALID_DTO, inquiryType: 'agency' });
+    expect(model.create).toHaveBeenCalledWith(expect.objectContaining({ inquiryType: 'agency' }));
+    expect(notified().kind).toBe('agency project brief');
+    expect(leadReply.sendContactConfirmation).toHaveBeenCalledWith(VALID_DTO.email, VALID_DTO.firstName, 'agency');
+  });
+
+  it('finds both tagged and earlier agency briefs alongside a pipeline stage', async () => {
+    const query = { sort: jest.fn().mockReturnThis(), skip: jest.fn().mockReturnThis(), limit: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue([{ message: 'White-label inquiry\nAgency: Example\n\nA portal' }]) };
+    const find = jest.fn().mockReturnValue(query);
+    const countDocuments = jest.fn().mockResolvedValue(1);
+    Object.assign(model, { find, countDocuments });
+
+    const result = await service.findAll(1, 20, undefined, 'won', 'agency');
+    const filter = find.mock.calls[0][0];
+    expect(filter).toMatchObject({ stage: 'won', status: { $ne: 'spam' } });
+    expect(filter.$or[0]).toEqual({ inquiryType: 'agency' });
+    expect(filter.$or[1].inquiryType).toEqual({ $exists: false });
+    expect('White-label inquiry\nAgency: Example').toMatch(filter.$or[1].message);
+    expect(countDocuments).toHaveBeenCalledWith(filter);
+    expect(result.items[0].inquiryType).toBe('agency');
+  });
+
   it('notifies the dashboard with the message details', async () => {
     await service.submit(VALID_DTO);
 
@@ -155,6 +179,7 @@ describe('ContactService', () => {
       expect(leadReply.sendContactConfirmation).toHaveBeenCalledWith(
         'ada@example.com',
         'Ada',
+        undefined,
       );
       expect(model.updateOne).toHaveBeenCalledWith(
         { _id: 'abc' },

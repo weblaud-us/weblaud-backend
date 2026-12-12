@@ -46,8 +46,9 @@ export class ContactController {
     @Query('limit') limit?: number,
     @Query('status') status?: string,
     @Query('stage') stage?: string,
+    @Query('inquiryType') inquiryType?: string,
   ) {
-    return this.contactService.findAll(page, limit, status, stage);
+    return this.contactService.findAll(page, limit, status, stage, inquiryType);
   }
 
   @UseGuards(RolesGuard)

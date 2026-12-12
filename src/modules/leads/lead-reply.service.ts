@@ -63,6 +63,7 @@ export interface EstimateSummary {
   featureTitles: string[];
   speedLabel: string;
   totalWeeks: number;
+  timelineNeedsReview?: boolean;
   costMin: number;
   costMax: number;
 }
@@ -83,11 +84,12 @@ export class LeadReplyService {
     private readonly config: ConfigService,
   ) {}
 
-  sendContactConfirmation(to: string, name?: string): Promise<boolean> {
+  sendContactConfirmation(to: string, name?: string, inquiryType?: 'direct' | 'agency'): Promise<boolean> {
+    const agency = inquiryType === 'agency';
     return this.send(to, 'contact', {
-      subject: 'We got your message — Weblaud',
+      subject: agency ? 'Weblaud received your agency brief' : 'We got your message — Weblaud',
       template: 'lead-received',
-      context: this.baseContext(name),
+      context: { ...this.baseContext(name), agency },
     });
   }
 
@@ -105,6 +107,7 @@ export class LeadReplyService {
         featureTitles: estimate.featureTitles,
         speedLabel: estimate.speedLabel,
         totalWeeks: estimate.totalWeeks,
+        timelineNeedsReview: estimate.timelineNeedsReview,
         costRange: `${money(estimate.costMin)} – ${money(estimate.costMax)}`,
       },
     });

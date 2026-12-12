@@ -10,7 +10,7 @@ import { Estimate, EstimateDocument } from './schemas/estimate.schema';
 import { CreateEstimateDto } from './dto/create-estimate.dto';
 import { DashboardNotifierService } from '../mail/dashboard-notifier.service';
 import { CalculatorConfigService } from '../calculator-config/calculator-config.service';
-import { estimateProject } from './estimate.util';
+import { EARLIER_SPEED_ID, estimateProject, TIMELINE_BOUNDS } from './estimate.util';
 import { LeadReplyService } from '../leads/lead-reply.service';
 import { LEAD_STAGES, stageFilter } from '../leads/lead.constants';
 import { sourceRows } from '../leads/lead-source.util';
@@ -21,6 +21,7 @@ const money = (n: number) => `$${n.toLocaleString('en-US')}`;
 
 /** At most one emailed estimate per address per window — see ContactService. */
 const AUTO_REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+type EstimateEmailStatus = 'sent' | 'limited' | 'unavailable';
 
 @Injectable()
 export class EstimatesService {
@@ -52,8 +53,10 @@ export class EstimatesService {
       );
     }
 
-    const speed = config.timelineSpeeds.find((s) => s.id === dto.speedId);
-    if (!speed) {
+    if (
+      dto.speedId !== EARLIER_SPEED_ID &&
+      !config.timelineSpeeds.some((option) => option.id === dto.speedId)
+    ) {
       throw new BadRequestException(`Unknown delivery pace: ${dto.speedId}`);
     }
 
@@ -69,6 +72,10 @@ export class EstimatesService {
       featureIds: dto.featureIds,
       speedId: dto.speedId,
     });
+    const { speed } = computed;
+    if (!speed) {
+      throw new BadRequestException('This project needs a scope review before we can estimate its schedule and price.');
+    }
 
     const saved = await this.estimateModel.create({
       name: dto.name,
@@ -95,9 +102,12 @@ export class EstimatesService {
 
     // Neither call rejects — the lead is already persisted and a mail outage
     // must not surface as a 500 to the visitor.
-    await Promise.all([this.notifyAdmin(saved, dto), this.replyToLead(saved)]);
+    const [, emailStatus] = await Promise.all([
+      this.notifyAdmin(saved, dto),
+      this.replyToLead(saved),
+    ]);
 
-    return saved;
+    return { ...saved.toObject(), emailStatus };
   }
 
   private async notifyAdmin(saved: EstimateDocument, dto: CreateEstimateDto) {
@@ -136,7 +146,9 @@ export class EstimatesService {
         {
           section: 'Estimate',
           label: 'Timeline',
-          value: `${result.totalWeeks} sprint weeks`,
+          value: result.totalWeeks > TIMELINE_BOUNDS.typicalMax
+            ? `${result.totalWeeks} sprint weeks (needs scope review)`
+            : `${result.totalWeeks} sprint weeks`,
         },
         {
           section: 'Estimate',
@@ -152,7 +164,8 @@ export class EstimatesService {
   }
 
   /** Emails the lead their own estimate. Never rejects. */
-  private async replyToLead(saved: EstimateDocument) {
+  private async replyToLead(saved: EstimateDocument): Promise<EstimateEmailStatus> {
+    let sent = false;
     try {
       const alreadyReplied = await this.estimateModel.exists({
         email: saved.email,
@@ -160,12 +173,12 @@ export class EstimatesService {
           $gte: new Date(Date.now() - AUTO_REPLY_WINDOW_MS),
         },
       });
-      if (alreadyReplied) return;
+      if (alreadyReplied) return 'limited';
 
       // Fields picked one by one: spreading a Mongoose subdocument copies its
       // internals ($__, _doc), not its values.
       const { selection, result } = saved;
-      const sent = await this.leadReply.sendEstimateSummary(
+      sent = await this.leadReply.sendEstimateSummary(
         saved.email,
         saved.name,
         {
@@ -175,6 +188,9 @@ export class EstimatesService {
           totalWeeks: result.totalWeeks,
           costMin: result.costMin,
           costMax: result.costMax,
+          ...(result.totalWeeks > TIMELINE_BOUNDS.typicalMax
+            ? { timelineNeedsReview: true }
+            : {}),
         },
       );
       if (sent) {
@@ -189,6 +205,7 @@ export class EstimatesService {
         err instanceof Error ? err.stack : String(err),
       );
     }
+    return sent ? 'sent' : 'unavailable';
   }
 
   async findAll(page = 1, limit = 20, status?: string, stage?: string) {

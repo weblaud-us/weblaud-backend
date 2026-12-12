@@ -52,7 +52,11 @@ describe('EstimatesService', () => {
 
   beforeEach(async () => {
     model = {
-      create: jest.fn().mockImplementation((doc) => ({ _id: 'abc', ...doc })),
+      create: jest.fn().mockImplementation((doc) => ({
+        _id: 'abc',
+        ...doc,
+        toObject: () => ({ _id: 'abc', ...doc }),
+      })),
       find: jest.fn(),
       countDocuments: jest.fn(),
       findByIdAndUpdate: jest.fn(),
@@ -102,6 +106,46 @@ describe('EstimatesService', () => {
     const saved = model.create.mock.calls[0][0];
     expect(saved.result.costMin).toBe(5000);
     expect(saved.result.totalWeeks).toBe(7);
+  });
+
+  it('stores and emails the effective pace when an earlier selection needs scope review', async () => {
+    config.getPublic.mockResolvedValue({
+      ...CONFIG,
+      projectTypes: [{ ...CONFIG.projectTypes[0], weeks: 18 }],
+      timelineSpeeds: [
+        ...CONFIG.timelineSpeeds,
+        { id: 'expedited', label: 'Earlier target', multiplier: 1.25, weeksOffset: -2 },
+      ],
+    });
+
+    const submitted = await service.submit({ ...VALID_DTO, speedId: 'expedited' });
+
+    expect(submitted).toMatchObject({
+      _id: 'abc',
+      selection: { speedId: 'standard' },
+      result: { totalWeeks: 19, costMin: 5000 },
+      emailStatus: 'sent',
+    });
+    expect(leadReply.sendEstimateSummary).toHaveBeenCalledWith(
+      VALID_DTO.email,
+      VALID_DTO.name,
+      expect.objectContaining({ speedLabel: 'Standard', timelineNeedsReview: true }),
+    );
+    expect(notifiedRows()).toContainEqual(expect.objectContaining({
+      label: 'Timeline',
+      value: '19 sprint weeks (needs scope review)',
+    }));
+  });
+
+  it('declines a quote from a configuration with only an earlier target', async () => {
+    config.getPublic.mockResolvedValue({
+      ...CONFIG,
+      timelineSpeeds: [{ id: 'expedited', label: 'Earlier target', multiplier: 1.25, weeksOffset: -2 }],
+    });
+
+    await expect(service.submit({ ...VALID_DTO, speedId: 'expedited' }))
+      .rejects.toThrow('This project needs a scope review');
+    expect(model.create).not.toHaveBeenCalled();
   });
 
   it('notifies the dashboard with the priced estimate', async () => {
@@ -201,10 +245,18 @@ describe('EstimatesService', () => {
     it('skips the email when this address already got one today', async () => {
       model.exists.mockResolvedValue({ _id: 'earlier' });
 
-      await service.submit(VALID_DTO);
+      await expect(service.submit(VALID_DTO)).resolves.toMatchObject({ emailStatus: 'limited' });
 
       expect(model.create).toHaveBeenCalled();
       expect(leadReply.sendEstimateSummary).not.toHaveBeenCalled();
+    });
+
+    it('keeps the lead and reports an unavailable copy so the visitor can retry', async () => {
+      leadReply.sendEstimateSummary.mockResolvedValue(false);
+
+      await expect(service.submit(VALID_DTO)).resolves.toMatchObject({ emailStatus: 'unavailable' });
+      expect(model.create).toHaveBeenCalled();
+      expect(model.updateOne).not.toHaveBeenCalled();
     });
 
     it('stores attribution and the self-reported source', async () => {

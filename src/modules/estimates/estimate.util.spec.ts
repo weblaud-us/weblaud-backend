@@ -74,6 +74,15 @@ describe('estimateProject', () => {
     expect(short.totalWeeks).toBe(TIMELINE_BOUNDS.min);
   });
 
+  it('does not apply an earlier fee if the four-week minimum hides the difference', () => {
+    const short = estimateProject(
+      { ...CONFIG, projectTypes: [{ ...CONFIG.projectTypes[0], weeks: 4 }] },
+      { ...base, speedId: 'expedited' },
+    );
+    expect(short.speed?.id).toBe('standard');
+    expect(short).toMatchObject({ totalWeeks: 4, costMin: 4500 });
+  });
+
   it('never caps a long timeline', () => {
     const long = estimateProject(
       {
@@ -168,7 +177,7 @@ const ALL_FEATURES = [
 describe('estimateProject above the former 14-week cap', () => {
   it.each([
     ['standard', 19, 14000, 18000],
-    ['expedited', 17, 17500, 22500],
+    ['expedited', 19, 14000, 18000],
   ])(
     'AI + all six features at %s pace: %d weeks, $%d–$%d',
     (speedId, weeks, costMin, costMax) => {
@@ -178,6 +187,7 @@ describe('estimateProject above the former 14-week cap', () => {
         speedId,
       });
       expect(r).toMatchObject({ totalWeeks: weeks, costMin, costMax });
+      expect(r.speed?.id).toBe('standard');
     },
   );
 

@@ -48,12 +48,25 @@ describe('LeadReplyService', () => {
         replyTo: 'leads@weblaud.com',
         context: {
           name: 'Ada',
+          agency: false,
           bookingUrl: 'https://zcal.co/i/JW03svfU',
           calculatorUrl: 'https://weblaud.com/calculator',
           projectsUrl: 'https://weblaud.com/projects',
         },
       }),
     );
+  });
+
+  it('renders the private agency reply without direct-project pricing links', async () => {
+    const sendMail = jest.fn<Promise<object>, [{ html: string; subject: string }]>().mockResolvedValue({});
+    const config = { get: (key: string) => settings[key] } as unknown as ConfigService;
+    const realMail = new MailService({ sendMail } as unknown as ConstructorParameters<typeof MailService>[0], config);
+    const reply = new LeadReplyService(realMail, config);
+    expect(await reply.sendContactConfirmation('ada@example.com', 'Ada', 'agency')).toBe(true);
+    const message = sendMail.mock.calls[0][0];
+    expect(message.subject).toContain('agency brief');
+    expect(message.html).toContain('request an NDA');
+    expect(message.html).not.toContain('/calculator');
   });
 
   it('formats the emailed estimate', async () => {

@@ -8,6 +8,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { MailModule } from './mail/mail.module';
 import { ServicesModule } from './services/services.module';
 import { ProjectModule } from './project/project.module';
+import { ClientShowcaseModule } from './client-showcase/client-showcase.module';
 import { CareerModule } from './career/career.module';
 import { TestimonialsModule } from './testimonial/testimonial.module';
 import { ContactModule } from './contact/contact.module';
@@ -83,6 +84,7 @@ import { MonitoringModule } from './monitoring/monitoring.module';
     MailModule,
     ServicesModule,
     ProjectModule,
+    ClientShowcaseModule,
     CareerModule,
     TestimonialsModule,
     ContactModule,

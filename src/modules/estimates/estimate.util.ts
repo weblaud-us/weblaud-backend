@@ -49,12 +49,11 @@ export interface EstimateResult {
 }
 
 /**
- * Shortest timeline an estimate shows, mirrored from
- * weblaud-site/app/lib/constants.ts TIMELINE.minWeeks. There is deliberately
- * no maximum: a cap silently compressed complex scope into a timeline we never
- * agreed to, so larger selections now show their full indicative length.
+ * Mirrors the typical planning window on the public site. Store the full
+ * indicative duration so work above the window can be flagged for review.
  */
-export const TIMELINE_BOUNDS = { min: 4 } as const;
+export const TIMELINE_BOUNDS = { min: 4, typicalMax: 14 } as const;
+export const EARLIER_SPEED_ID = 'expedited';
 
 const DEFAULT_RANGE_SPREAD_PCT = 0.28;
 const DEFAULT_ROUND_TO_NEAREST = 500;
@@ -71,10 +70,6 @@ export function estimateProject(
   const projectType =
     config.projectTypes.find((p) => p.id === selection.projectTypeId) ??
     config.projectTypes[0];
-  const speed =
-    config.timelineSpeeds.find((s) => s.id === selection.speedId) ??
-    config.timelineSpeeds[0];
-
   // Preserve the order the admin configured them in, and drop unknown ids.
   const features = config.features.filter((f) =>
     selection.featureIds.includes(f.id),
@@ -86,12 +81,27 @@ export function estimateProject(
     0,
   );
 
-  const rawWeeks =
-    (projectType?.weeks ?? 0) + featureWeeks + (speed?.weeksOffset ?? 0);
-  const totalWeeks = Math.max(
-    TIMELINE_BOUNDS.min,
-    Math.round(rawWeeks * 10) / 10,
-  );
+  const scopeWeeks = (projectType?.weeks ?? 0) + featureWeeks;
+  const weeksAtSpeed = (option?: TimelineSpeedLike) =>
+    Math.max(
+      TIMELINE_BOUNDS.min,
+      Math.round((scopeWeeks + (option?.weeksOffset ?? 0)) * 10) / 10,
+    );
+  const standardSpeed =
+    config.timelineSpeeds.find(({ id }) => id === 'standard') ??
+    config.timelineSpeeds.find(({ id }) => id !== EARLIER_SPEED_ID);
+  const availableSpeeds = config.timelineSpeeds.filter((option) => {
+    if (option.id !== EARLIER_SPEED_ID) return true;
+    if (!standardSpeed) return false;
+    const earlierWeeks = weeksAtSpeed(option);
+    return earlierWeeks <= TIMELINE_BOUNDS.typicalMax &&
+      earlierWeeks < weeksAtSpeed(standardSpeed);
+  });
+  const speed =
+    availableSpeeds.find(({ id }) => id === selection.speedId) ??
+    (selection.speedId === EARLIER_SPEED_ID ? standardSpeed : undefined) ??
+    availableSpeeds[0];
+  const totalWeeks = weeksAtSpeed(speed);
 
   const increment = config.roundToNearest ?? DEFAULT_ROUND_TO_NEAREST;
   const spread = config.rangeSpreadPct ?? DEFAULT_RANGE_SPREAD_PCT;

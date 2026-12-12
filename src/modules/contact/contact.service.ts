@@ -23,6 +23,13 @@ const DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
  * used to send repeated mail from our domain to someone else's inbox.
  */
 const AUTO_REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+// Before inquiryType existed the agency form stored this heading in the message.
+const legacyAgencyHeading = /^White-label inquiry\r?\nAgency: /;
+
+function withInquiryType<T extends Pick<Contact, 'message' | 'inquiryType'>>(contact: T) {
+  return { ...contact, inquiryType: contact.inquiryType ?? (legacyAgencyHeading.test(contact.message) ? 'agency' : 'direct') };
+}
+
 const CONTACT_STATUSES = ['new', 'read', 'spam'];
 
 @Injectable()
@@ -86,6 +93,7 @@ export class ContactService {
       const sent = await this.leadReply.sendContactConfirmation(
         contact.email,
         contact.firstName,
+        contact.inquiryType,
       );
       if (sent) {
         await this.contactModel.updateOne(
@@ -105,7 +113,7 @@ export class ContactService {
     // notifyNew never rejects, so a mail outage cannot turn an already-persisted
     // lead into a 500 for the visitor.
     await this.dashboardNotifier.notifyNew({
-      kind: 'contact message',
+      kind: contact.inquiryType === 'agency' ? 'agency project brief' : 'contact message',
       rows: [
         {
           label: 'Name',
@@ -141,7 +149,7 @@ export class ContactService {
     });
   }
 
-  async findAll(page = 1, limit = 20, status?: string, stage?: string) {
+  async findAll(page = 1, limit = 20, status?: string, stage?: string, inquiryType?: string) {
     const skip = (page - 1) * limit;
     // Was previously unfilterable — the admin dashboard's "new submissions"
     // count had to fetch up to 200 rows and filter status client-side,
@@ -150,6 +158,10 @@ export class ContactService {
     // Spam stays out of the default (unfiltered) list so it doesn't drown real
     // leads — it is only shown when asked for explicitly via ?status=spam.
     const filter = {
+      ...(inquiryType === 'agency' ? { $or: [
+        { inquiryType: 'agency' },
+        { inquiryType: { $exists: false }, message: legacyAgencyHeading },
+      ] } : {}),
       ...(status && CONTACT_STATUSES.includes(status)
         ? { status }
         : { status: { $ne: 'spam' } }),
@@ -170,7 +182,7 @@ export class ContactService {
     ]);
 
     return {
-      items,
+      items: items.map(withInquiryType),
       meta: {
         total,
         page,
@@ -183,7 +195,7 @@ export class ContactService {
   async findOneForAdmin(id: string) {
     const contact = await this.contactModel.findById(id).lean();
     if (!contact) throw new NotFoundException('Message not found');
-    return contact;
+    return withInquiryType(contact);
   }
 
   async markRead(id: string) {

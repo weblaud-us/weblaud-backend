@@ -49,6 +49,8 @@ import { AUDIT_DATE } from '../src/migrations/publication-review/publication-rev
 import { buildEditorialPlan } from '../src/migrations/editorial-review/editorial-review.plan';
 import { EDITORIAL_REVIEW_ID } from '../src/migrations/editorial-review/editorial-review.content';
 
+import { AGENCY_COPY, AGENCY_COPY_ID } from '../src/migrations/editorial-review/agency-copy.content';
+
 type Args = Record<string, string | true>;
 
 function parseArgs(argv: string[]): Args {
@@ -62,12 +64,13 @@ function parseArgs(argv: string[]): Args {
 
 const args = parseArgs(process.argv.slice(2));
 const editorial = args.editorial === true;
-const planReview = editorial ? buildEditorialPlan : buildPlan;
-const reviewId = editorial ? EDITORIAL_REVIEW_ID : AUDIT_DATE;
+const agencyCopy = args['agency-copy'] === true;
+const planReview = agencyCopy ? (state: ContentState) => buildEditorialPlan(state, AGENCY_COPY) : editorial ? buildEditorialPlan : buildPlan;
+const reviewId = agencyCopy ? AGENCY_COPY_ID : editorial ? EDITORIAL_REVIEW_ID : AUDIT_DATE;
 const OUT_DIR = path.resolve(
   typeof args.out === 'string'
     ? args.out
-    : path.join(__dirname, 'output', editorial ? 'editorial-review' : 'publication-review'),
+    : path.join(__dirname, 'output', agencyCopy ? 'agency-copy' : editorial ? 'editorial-review' : 'publication-review'),
 );
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 

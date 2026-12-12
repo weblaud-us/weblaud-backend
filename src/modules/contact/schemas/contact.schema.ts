@@ -25,6 +25,9 @@ export class Contact {
   @Prop({ required: true })
   email: string;
 
+  @Prop({ type: String, enum: ['direct', 'agency'], default: 'direct' })
+  inquiryType?: 'direct' | 'agency';
+
   @Prop()
   phone: string;
 

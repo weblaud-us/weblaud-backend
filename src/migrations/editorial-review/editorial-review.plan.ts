@@ -24,9 +24,9 @@ const fields: Partial<Record<Collection, string[]>> = {
  * record, including fields already at their reviewed value. No publication
  * decisions, evidence, authors, slugs, dates or calculator arithmetic change.
  */
-export function buildEditorialPlan(state: ContentState): Plan {
+export function buildEditorialPlan(state: ContentState, reviews: EditorialRecord[] = EDITORIAL_REVIEW): Plan {
   const plan: Plan = { changes: [], skipped: [], unchanged: 0 };
-  for (const review of EDITORIAL_REVIEW) {
+  for (const review of reviews) {
     const records = state[review.collection];
     const docs = Array.isArray(records) ? records : records ? [records] : [];
     const doc = docs.find((entry) => idOf(entry) === review.id);
