@@ -25,4 +25,17 @@ export class CounterService {
     );
     return doc.seq;
   }
+
+  /**
+   * Makes sure the named sequence has reached at least `value`, so next()
+   * continues after it. For a number entered by hand; never moves a sequence
+   * backwards.
+   */
+  async raiseTo(key: string, value: number): Promise<void> {
+    await this.model.updateOne(
+      { _id: key },
+      { $max: { seq: value } },
+      { upsert: true },
+    );
+  }
 }

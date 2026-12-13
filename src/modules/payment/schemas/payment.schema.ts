@@ -37,11 +37,8 @@ export class Payment {
   @Prop({ enum: PaymentStatus, default: PaymentStatus.PENDING })
   status: PaymentStatus;
 
-  // Set once the webhook has fully applied this payment to its invoice (or
-  // flagged it for refund). The webhook's idempotency check keys on this,
-  // not on status: status flips to SUCCEEDED *before* settlement runs, so
-  // keying on it meant a settlement that failed midway was never retried —
-  // Stripe's redelivery saw SUCCEEDED and skipped, leaving the invoice unpaid.
+  // Written in the transaction that applies the payment or records a refund review.
+  // Legacy successful rows may predate this marker.
   @Prop()
   settledAt?: Date;
 

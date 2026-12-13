@@ -43,7 +43,7 @@ export class InsightService {
   async findAllPublic() {
     return this.insightModel
       .find({ isActive: true })
-      .sort({ publishedAt: -1 })
+      .sort({ publishedAt: -1, _id: -1 })
       .lean();
   }
 
@@ -92,7 +92,7 @@ export class InsightService {
     const updated = await this.insightModel.findByIdAndUpdate(
       id,
       { ...dto, ...(slug ? { slug } : {}) },
-      { new: true },
+      { new: true, runValidators: true },
     );
     if (!updated) throw new NotFoundException('Insight not found');
     return updated;

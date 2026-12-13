@@ -5,10 +5,31 @@ services:
   mongo:
     image: mongo:7
     container_name: weblaud-local-mongo
+    # A replica set of one, because transactions (finance entries, invoice
+    # payments) need one. It listens on 27018 inside the container as well:
+    # the replica set tells clients its own address, and that has to work
+    # from this machine too.
+    command: ["mongod", "--replSet", "rs0", "--port", "27018", "--bind_ip_all"]
     ports:
-      - "127.0.0.1:27018:27017"
+      - "127.0.0.1:27018:27018"
     volumes:
       - weblaud-local-mongo:/data/db
+    # Also sets the replica set up on first start. `pnpm local:up` waits for it.
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --port=27018
+        - --quiet
+        - --eval
+        - |
+          try { rs.status() } catch (e) {
+            rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27018" }] })
+          }
+          if (!db.hello().isWritablePrimary) quit(1)
+      interval: 3s
+      timeout: 10s
+      retries: 20
 
   # Catches every email the backend sends (invites, digests, invoices…) so
   # nothing reaches a real inbox. Read them at http://localhost:8025

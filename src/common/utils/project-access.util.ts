@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { Role } from 'src/common/enum/user.role.enum';
+import { OrgRole } from 'src/common/enum/org-role.enum';
 
 type Id = Types.ObjectId | string | undefined | null;
 
@@ -15,6 +16,7 @@ export interface ProjectAccessSubject {
 export interface ProjectAccessActor {
   _id: Id;
   role: Role;
+  orgRole?: OrgRole;
   organization?: Id;
 }
 

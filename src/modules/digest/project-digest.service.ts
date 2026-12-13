@@ -234,6 +234,7 @@ export class ProjectDigestService {
       this.invoices
         .find({
           project: projectId,
+          organization: project.organization,
           status: {
             $in: [InvoiceStatus.SENT, InvoiceStatus.PARTIALLY_PAID],
           },
@@ -241,7 +242,7 @@ export class ProjectDigestService {
         })
         .sort({ dueDate: 1 })
         .limit(SECTION_LIMIT)
-        .select('number total currency dueDate')
+        .select('number total currency dueDate dueOnReceipt')
         .lean(),
       // What a client user of this org would see in their portal inbox.
       // No _id on the synthesized actor, so no per-user mentions.
@@ -279,7 +280,7 @@ export class ProjectDigestService {
       waiting: waiting.slice(0, SECTION_LIMIT),
       dueSoon: dueInvoices.map((i: any) => ({
         title: `Invoice ${i.number}`,
-        meta: `${money(i.total, i.currency)} due ${dateFmt.format(new Date(i.dueDate))}`,
+        meta: `${money(i.total, i.currency)} due ${i.dueOnReceipt ? 'upon receipt' : dateFmt.format(new Date(i.dueDate))}`,
       })),
     };
   }

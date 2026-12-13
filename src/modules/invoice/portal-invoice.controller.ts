@@ -13,8 +13,11 @@ export class PortalInvoiceController {
   constructor(private readonly service: InvoiceService) {}
 
   @Get()
-  findMine(@Req() req) {
-    return this.service.findForPortalUser(req.user);
+  async findMine(@Req() req) {
+    return this.service.withPayLinks(
+      await this.service.findForPortalUser(req.user),
+      req.user,
+    );
   }
 
   @Get(':id')
@@ -24,8 +27,13 @@ export class PortalInvoiceController {
 
   @Get(':id/pdf')
   async pdf(@Param('id') id: string, @Req() req, @Res() res: Response) {
+    // Headers only once the access check and the drawing have both succeeded —
+    // otherwise an error response would go out labelled as a PDF.
+    const { filename, stream } = await this.service.renderPdf(id, req.user);
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename=invoice-${id}.pdf`);
-    await this.service.streamPdf(id, req.user, res);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Disposition', `inline; filename=${filename}`);
+    stream.pipe(res);
   }
 }

@@ -5,6 +5,7 @@ import { UsersModule } from './users/users.module';
 // redundant (or create a second connection pool if @Global were ever removed).
 import { UploadModule } from '@weblaud/upload-pro';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { uploadConfig } from '../config/upload.config';
 import { MailModule } from './mail/mail.module';
 import { ServicesModule } from './services/services.module';
 import { ProjectModule } from './project/project.module';
@@ -32,7 +33,9 @@ import { ContractModule } from './contract/contract.module';
 import { ChangeRequestModule } from './change-request/change-request.module';
 import { ApprovalModule } from './approval/approval.module';
 import { InvoiceModule } from './invoice/invoice.module';
+import { InvoiceSettingsModule } from './invoice-settings/invoice-settings.module';
 import { PaymentModule } from './payment/payment.module';
+import { FinanceModule } from './finance/finance.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { FeatureModule } from './feature/feature.module';
@@ -51,35 +54,7 @@ import { MonitoringModule } from './monitoring/monitoring.module';
     UploadModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => {
-        const fileStorage = config.get<'s3' | 'cloudinary' | undefined>(
-          'FILE_STORAGE',
-        );
-        const driver =
-          fileStorage === 's3' || fileStorage === 'cloudinary'
-            ? fileStorage
-            : 'local';
-
-        return {
-          driver,
-          maxSize: config.get('FILE_MAX_SIZE') || '10mb',
-          allowedTypes: config.get<string>('FILE_ALLOWED_TYPES')?.split(','),
-          localConfig: {
-            destination: config.get('LOCAL_UPLOAD_PATH') || './uploads',
-          },
-          s3Config: {
-            accessKeyId: config.get('AWS_ACCESS_KEY_ID') || '',
-            secretAccessKey: config.get('AWS_SECRET_ACCESS_KEY') || '',
-            region: config.get('AWS_REGION') || '',
-            bucket: config.get('AWS_S3_BUCKET') || '',
-          },
-          cloudinaryConfig: {
-            cloudName: config.get('CLOUDINARY_CLOUD_NAME') || '',
-            apiKey: config.get('CLOUDINARY_API_KEY') || '',
-            apiSecret: config.get('CLOUDINARY_API_SECRET') || '',
-          },
-        };
-      },
+      useFactory: uploadConfig,
     }),
     MailModule,
     ServicesModule,
@@ -107,7 +82,9 @@ import { MonitoringModule } from './monitoring/monitoring.module';
     ChangeRequestModule,
     ApprovalModule,
     InvoiceModule,
+    InvoiceSettingsModule,
     PaymentModule,
+    FinanceModule,
     AnalyticsModule,
     DashboardModule,
     FeatureModule,

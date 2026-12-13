@@ -6,6 +6,8 @@ import {
   Delete,
   Param,
   Body,
+  ParseBoolPipe,
+  DefaultValuePipe,
   UseGuards,
   Req,
 } from '@nestjs/common';
@@ -13,6 +15,7 @@ import { InvoiceService } from './invoice.service';
 import { CreateInvoiceDto } from './dto/create-invoice.dto';
 import { UpdateInvoiceDto } from './dto/update-invoice.dto';
 import { RecordPaymentDto } from './dto/record-payment.dto';
+import { SetPaymentMethodsDto } from './dto/set-payment-methods.dto';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { Role } from 'src/common/enum/user.role.enum';
@@ -35,8 +38,18 @@ export class InvoiceController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.service.findOne(id);
+  async findOne(@Param('id') id: string) {
+    const invoice = await this.service.findOne(id);
+    const options = await this.service.getPaymentOptions(
+      invoice,
+      await this.service.getBalanceDue(id),
+      'checkout',
+    );
+    return {
+      ...invoice.toObject(),
+      hasPaymentMethod: options.bank || options.links.length > 0,
+      canReplacePaymentLink: options.links.length > 0,
+    };
   }
 
   @Patch(':id')
@@ -44,9 +57,41 @@ export class InvoiceController {
     return this.service.update(id, dto);
   }
 
+  /** Works on a sent invoice too, unlike the general PATCH — see InvoiceService.setPaymentMethods. */
+  @Patch(':id/payment-methods')
+  setPaymentMethods(
+    @Param('id') id: string,
+    @Body() dto: SetPaymentMethodsDto,
+    @Req() req,
+  ) {
+    return this.service.setPaymentMethods(
+      id,
+      dto.paymentMethods,
+      req.user._id.toString(),
+    );
+  }
+
   @Post(':id/send')
-  send(@Param('id') id: string, @Req() req) {
-    return this.service.send(id, req.user._id.toString());
+  send(
+    @Param('id') id: string,
+    @Req() req,
+    @Body(
+      'paymentArrangedSeparately',
+      new DefaultValuePipe(false),
+      ParseBoolPipe,
+    )
+    paymentArrangedSeparately: boolean,
+  ) {
+    return this.service.send(
+      id,
+      req.user._id.toString(),
+      paymentArrangedSeparately,
+    );
+  }
+
+  @Post(':id/replace-payment-link')
+  replacePaymentLink(@Param('id') id: string, @Req() req) {
+    return this.service.rotatePayToken(id, req.user._id.toString());
   }
 
   @Post(':id/mark-paid')

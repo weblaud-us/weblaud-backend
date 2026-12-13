@@ -11,33 +11,25 @@ import Stripe from 'stripe';
 import {
   Payment,
   PaymentDocument,
-  PaymentProvider,
   PaymentStatus,
 } from './schemas/payment.schema';
 import { InvoiceService } from 'src/modules/invoice/invoice.service';
-import { InvoiceStatus } from 'src/modules/invoice/schemas/invoice.schema';
+import {
+  InvoiceDocument,
+  InvoiceStatus,
+  PAYABLE_STATUSES,
+} from 'src/modules/invoice/schemas/invoice.schema';
 import { ProjectAccessActor } from 'src/common/utils/project-access.util';
 import { Role } from 'src/common/enum/user.role.enum';
 import { OrgRole } from 'src/common/enum/org-role.enum';
-import { siteUrl } from 'src/common/utils/site-url.util';
 import { AuditLogService } from 'src/modules/audit-log/audit-log.service';
 import { DashboardNotifierService } from 'src/modules/mail/dashboard-notifier.service';
-import { portalProjectLink } from 'src/common/utils/portal-links.util';
-
-interface Actor extends ProjectAccessActor {
-  orgRole?: OrgRole;
-}
-
-/** Invoices a client can open a checkout for. */
-const PAYABLE_STATUSES = [
-  InvoiceStatus.SENT,
-  // OVERDUE: flipped purely on the calendar (past dueDate) by
-  // InvoiceService.sendOverdueReminders — says nothing about payment, and the
-  // overdue invoice is the one a client is most motivated to pay now.
-  InvoiceStatus.OVERDUE,
-  // PARTIALLY_PAID: charged only the remaining balance (getBalanceDue).
-  InvoiceStatus.PARTIALLY_PAID,
-];
+import { InvoiceCheckoutService } from '../invoice/invoice-checkout.service';
+import {
+  hasCurrencyPrecision,
+  stripeMinorAmount,
+  stripeScale,
+} from '../invoice/invoice-money';
 
 /** Webhook events that mean "this session's money has actually arrived". */
 const PAID_EVENTS = new Set([
@@ -66,7 +58,6 @@ export class PaymentService {
   private readonly logger = new Logger(PaymentService.name);
   private readonly stripe: Stripe | null;
   private readonly webhookSecret?: string;
-  private readonly portalBaseUrl?: string;
 
   constructor(
     @InjectModel(Payment.name) private readonly model: Model<PaymentDocument>,
@@ -74,10 +65,10 @@ export class PaymentService {
     private readonly config: ConfigService,
     private readonly auditLog: AuditLogService,
     private readonly dashboardNotifier: DashboardNotifierService,
+    private readonly checkout: InvoiceCheckoutService,
   ) {
     const secretKey = this.config.get<string>('stripe.secretKey');
     this.webhookSecret = this.config.get<string>('stripe.webhookSecret');
-    this.portalBaseUrl = this.config.get<string>('portal.baseUrl');
 
     this.stripe = secretKey ? new Stripe(secretKey) : null;
     if (!this.stripe) {
@@ -93,117 +84,103 @@ export class PaymentService {
 
   async createCheckoutSession(
     invoiceId: string,
-    actor: Actor,
+    actor: ProjectAccessActor,
   ): Promise<{ url: string }> {
-    if (!this.stripe) {
+    if (
+      actor.role !== Role.ADMIN &&
+      !(actor.role === Role.USER && actor.orgRole === OrgRole.CLIENT_ADMIN)
+    ) {
+      throw new ForbiddenException('Only a client admin can pay an invoice');
+    }
+
+    return this.openCheckout(invoiceId, () =>
+      this.invoices.findPayableRaw(invoiceId, actor),
+    );
+  }
+
+  /** What the public payment page may say about an invoice: enough to recognise and pay it, nothing more. */
+  async findPublicInvoice(id: string, token: string) {
+    const invoice = await this.invoices.findByPayToken(id, token);
+    const amountDue = PAYABLE_STATUSES.includes(invoice.status)
+      ? await this.invoices.getBalanceDue(id)
+      : 0;
+    const options = await this.invoices.getPaymentOptions(
+      invoice,
+      amountDue,
+      'checkout',
+    );
+    const cardAvailable = options.links.some((link) => link.method === 'card');
+    const checkout =
+      amountDue > 0 && this.isConfigured()
+        ? await this.checkout.status(id)
+        : undefined;
+    return {
+      number: invoice.number,
+      currency: invoice.currency,
+      amountDue,
+      cardAvailable,
+      checkout,
+      links:
+        checkout === 'pending' || checkout === 'review'
+          ? []
+          : options.links.filter((link) => link.method !== 'card'),
+      state:
+        invoice.status === InvoiceStatus.PAID ||
+        (PAYABLE_STATUSES.includes(invoice.status) && amountDue <= 0)
+          ? ('paid' as const)
+          : options.links.length > 0
+            ? ('open' as const)
+            : ('closed' as const),
+    };
+  }
+
+  /** The same checkout, for whoever holds the link on the PDF — see PublicPaymentController. */
+  async createPublicCheckoutSession(
+    id: string,
+    token: string,
+  ): Promise<{ url: string }> {
+    return this.openCheckout(id, () => this.invoices.findByPayToken(id, token));
+  }
+
+  /** Every checkout goes through here, so both ways in charge the same amount under the same rules. */
+  private async openCheckout(
+    invoiceId: string,
+    authorize: () => Promise<InvoiceDocument>,
+  ): Promise<{ url: string }> {
+    if (!this.isConfigured()) {
       throw new BadRequestException(
         'Online payments are not configured yet — contact WebLaud to arrange payment directly.',
       );
     }
-    if (actor.role !== Role.ADMIN && actor.orgRole !== OrgRole.CLIENT_ADMIN) {
-      throw new ForbiddenException('Only a client admin can pay an invoice');
-    }
-
-    const invoice = await this.invoices.findAccessibleRaw(invoiceId, actor);
-    if (!PAYABLE_STATUSES.includes(invoice.status)) {
-      throw new BadRequestException(
-        'Only a sent, overdue, or partially paid invoice can be paid',
-      );
-    }
-
-    // The remaining balance, not `total`: a partially paid invoice used to
-    // be either unpayable online or charged in full.
-    const balanceDue = await this.invoices.getBalanceDue(invoiceId);
-    const amountCents = Math.round(balanceDue * 100);
-    if (amountCents <= 0) {
-      throw new BadRequestException('This invoice has nothing left to pay');
-    }
-
-    const returnPath = portalProjectLink(invoice.project.toString(), 'invoices');
-    const successUrl = siteUrl(this.portalBaseUrl, `${returnPath}?paid=1`);
-    const cancelUrl = siteUrl(this.portalBaseUrl, `${returnPath}?cancelled=1`);
-    if (!successUrl || !cancelUrl) {
-      throw new BadRequestException(
-        'PORTAL_URL is not configured — cannot build a return link for checkout',
-      );
-    }
-
-    // One live checkout per invoice. Two open sessions (a second tab, a
-    // double-click, a retry after a slow redirect) could both be paid, and
-    // the second charge used to be silently discarded.
-    await this.closeOpenSessions(invoiceId);
-
-    const isPartial = amountCents < Math.round(invoice.total * 100);
-    const session = await this.stripe.checkout.sessions.create({
-      mode: 'payment',
-      line_items: [
-        {
-          price_data: {
-            currency: invoice.currency.toLowerCase(),
-            product_data: {
-              name: isPartial
-                ? `Invoice ${invoice.number} — remaining balance`
-                : `Invoice ${invoice.number}`,
-            },
-            unit_amount: amountCents,
-          },
-          quantity: 1,
-        },
-      ],
-      metadata: { invoiceId },
-      success_url: successUrl,
-      cancel_url: cancelUrl,
-    });
-
-    if (!session.url) {
-      throw new BadRequestException(
-        'Stripe did not return a checkout URL — try again',
-      );
-    }
-
-    await this.model.create({
-      invoice: invoiceId,
-      amount: amountCents / 100,
-      currency: invoice.currency,
-      provider: PaymentProvider.STRIPE,
-      providerRef: session.id,
-      status: PaymentStatus.PENDING,
-    });
-
-    return { url: session.url };
-  }
-
-  /**
-   * Expires every still-open checkout for this invoice before a new one is
-   * created. A session that has already *completed* can't be expired — its
-   * money is in flight and its webhook will settle the invoice — so opening a
-   * second checkout is refused rather than risking a double charge.
-   */
-  private async closeOpenSessions(invoiceId: string): Promise<void> {
-    const stripe = this.stripe!;
-    const pending = await this.model.find({
-      invoice: invoiceId,
-      provider: PaymentProvider.STRIPE,
-      status: PaymentStatus.PENDING,
-    });
-
-    for (const payment of pending) {
-      if (!payment.providerRef) continue;
-
-      const session = await stripe.checkout.sessions.retrieve(
-        payment.providerRef,
-      );
-      if (session.status === 'complete') {
+    await authorize();
+    return this.checkout.withLock(invoiceId, async (locked) => {
+      const invoice = await authorize();
+      if (!PAYABLE_STATUSES.includes(invoice.status)) {
         throw new BadRequestException(
-          'A payment for this invoice is already being processed. Refresh the page in a minute to see it.',
+          'Only a sent, overdue, or partially paid invoice can be paid',
         );
       }
-      if (session.status === 'open') {
-        await stripe.checkout.sessions.expire(payment.providerRef);
+      const balance = await this.invoices.getBalanceDue(invoiceId);
+      const amount = stripeMinorAmount(balance, invoice.currency);
+      if (
+        !amount ||
+        !hasCurrencyPrecision(invoice.total, invoice.currency) ||
+        !(await this.invoices.acceptsCard(invoice))
+      ) {
+        throw new BadRequestException(
+          'Card payment is unavailable for this balance. Check the invoice for other ways to pay.',
+        );
       }
-      payment.status = PaymentStatus.FAILED;
-      await payment.save();
-    }
+      const returnUrl = await this.invoices.paymentPageUrl(invoiceId);
+      if (!returnUrl)
+        throw new BadRequestException('The payment return URL is unavailable');
+      return this.checkout.open(locked, {
+        amount,
+        currency: invoice.currency.toUpperCase(),
+        returnUrl,
+        description: `Invoice ${invoice.number}${balance < invoice.total ? ' — remaining balance' : ''}`,
+      });
+    });
   }
 
   /**
@@ -252,39 +229,27 @@ export class PaymentService {
       return;
     }
 
-    // Idempotency: Stripe redelivers events at least once. settledAt (not
-    // status) is what marks a payment as fully applied — see its schema
-    // comment for why keying on SUCCEEDED lost failed settlements.
-    const existing = await this.model.findOne({ providerRef: session.id });
-    if (existing?.settledAt) {
+    if (!session.currency || session.amount_total == null) {
+      this.logger.error(
+        `Paid checkout ${session.id} is missing currency or amount`,
+      );
       return;
     }
-
-    const amount = (session.amount_total ?? 0) / 100;
-
-    const payment = await this.model.findOneAndUpdate(
-      { providerRef: session.id },
-      {
-        invoice: invoiceId,
-        amount,
-        currency: (session.currency ?? 'usd').toUpperCase(),
-        provider: PaymentProvider.STRIPE,
-        providerRef: session.id,
-        status: PaymentStatus.SUCCEEDED,
-      },
-      { upsert: true, new: true },
+    const currency = session.currency.toUpperCase();
+    const amount = session.amount_total / stripeScale(currency);
+    const result = await this.invoices.settleStripePayment(
+      invoiceId,
+      session.id,
+      amount,
+      currency,
     );
-
-    // Throws only on a real failure (DB error, missing invoice) — settledAt
-    // stays unset and Stripe's retry runs this again, which is the point.
-    const outcome = await this.invoices.settleStripePayment(invoiceId, amount);
-
-    if (outcome !== 'settled') {
-      await this.flagForRefund(payment, invoiceId, outcome, session);
-    }
-
-    payment.settledAt = new Date();
-    await payment.save();
+    if (result?.reason)
+      await this.flagForRefund(
+        result.payment,
+        invoiceId,
+        result.reason,
+        session,
+      );
   }
 
   /**
@@ -296,16 +261,16 @@ export class PaymentService {
   private async flagForRefund(
     payment: PaymentDocument,
     invoiceId: string,
-    reason: 'duplicate' | 'void',
+    reason: 'duplicate' | 'void' | 'amount_mismatch',
     session: Stripe.Checkout.Session,
   ): Promise<void> {
-    payment.needsRefund = true;
-
     const invoice = await this.invoices.findOne(invoiceId);
     const why =
       reason === 'void'
         ? 'the invoice had been voided'
-        : 'the invoice was already paid in full';
+        : reason === 'duplicate'
+          ? 'the invoice was already paid or closed'
+          : 'the payment amount or currency did not match the invoice';
 
     this.logger.error(
       `Stripe payment ${session.id} (${payment.amount} ${payment.currency}) on invoice ${invoice.number} needs a refund: ${why}`,
@@ -331,7 +296,7 @@ export class PaymentService {
     await this.dashboardNotifier.notifyNew({
       kind: 'payment that needs a refund',
       heading: `Refund needed — invoice ${invoice.number}`,
-      intro: `A Stripe payment arrived after ${why}. It was not applied to the invoice. Refund it from the Stripe dashboard.`,
+      intro: `A Stripe payment needs a refund because ${why}. Refund it from the Stripe dashboard.`,
       rows: [
         { label: 'Invoice', value: invoice.number },
         {

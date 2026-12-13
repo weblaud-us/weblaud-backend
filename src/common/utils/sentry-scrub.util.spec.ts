@@ -1,4 +1,4 @@
-import { scrubSentryEvent, stripQuery } from './sentry-scrub.util';
+import { redactUrl, scrubSentryEvent, stripQuery } from './sentry-scrub.util';
 
 describe('scrubSentryEvent', () => {
   it('removes bodies, cookies, query strings, secret headers and user details', () => {
@@ -31,6 +31,20 @@ describe('scrubSentryEvent', () => {
 
   it('leaves an event without a request alone', () => {
     expect(scrubSentryEvent({ message: 'boom' })).toEqual({ message: 'boom' });
+  });
+});
+
+describe('redactUrl', () => {
+  it.each([
+    ['/portal/pay/abc/SECRET?paid=1', '/portal/pay/abc/[token]'],
+    [
+      '/api/v1/public/invoices/abc/SECRET/checkout',
+      '/api/v1/public/invoices/abc/[token]/checkout',
+    ],
+    ['/api/v1/public/documents/SECRET/sign', '/api/v1/public/documents/[token]/sign'],
+    ['/api/v1/portal/invoices/abc/pdf', '/api/v1/portal/invoices/abc/pdf'],
+  ])('%s', (url, expected) => {
+    expect(redactUrl(url)).toBe(expected);
   });
 });
 

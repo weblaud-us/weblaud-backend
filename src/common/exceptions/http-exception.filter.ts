@@ -10,6 +10,7 @@ import {
 import { Request, Response } from 'express';
 import { isArray } from 'class-validator';
 import * as Sentry from '@sentry/nestjs';
+import { redactUrl } from '../utils/sentry-scrub.util';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
@@ -62,8 +63,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
     }
 
     // Log error
+    const path = redactUrl(request.url);
     this.logger.error(
-      `${request.method} ${request.url} ${status}`,
+      `${request.method} ${path} ${status}`,
       exception instanceof Error ? exception.stack : JSON.stringify(exception),
     );
 
@@ -88,7 +90,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       error,
       message,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path,
     };
 
     // Add validation errors if they exist
