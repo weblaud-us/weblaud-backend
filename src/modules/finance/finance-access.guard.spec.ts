@@ -58,22 +58,21 @@ describe('FinanceAccessGuard', () => {
     expect(routes.sort()).toEqual([...READS, ...WRITES].sort());
   });
 
-  const cases = Object.values(Role).flatMap((role) =>
-    [...Object.values(FinanceAccess), undefined].map((financeAccess) => ({
-      role,
-      financeAccess,
-    })),
-  );
-
-  it.each(cases)('$role with access $financeAccess', (user) => {
-    const isStaff = user.role === Role.ADMIN || user.role === Role.MANAGER;
-    const canEdit = isStaff && user.financeAccess === FinanceAccess.EDIT;
-    const canView =
-      canEdit || (isStaff && user.financeAccess === FinanceAccess.VIEW);
-    for (const route of READS) expect(canUse(route, user)).toBe(canView);
-    for (const route of WRITES) expect(canUse(route, user)).toBe(canEdit);
-  });
-
+  for (const role of Object.values(Role))
+    for (const isActive of [true, false])
+      for (const isPartner of [true, false])
+        for (const financeAccess of Object.values(FinanceAccess)) {
+          it([role, isActive, isPartner, financeAccess].join('/'), () => {
+            const allowed =
+              isActive &&
+              isPartner &&
+              [Role.ADMIN, Role.MANAGER, Role.EMPLOYEE].includes(role);
+            for (const route of [...READS, ...WRITES])
+              expect(
+                canUse(route, { role, isActive, isPartner, financeAccess }),
+              ).toBe(allowed);
+          });
+        }
   it('refuses when nobody is signed in', () => {
     expect(canUse('report', undefined)).toBe(false);
   });
@@ -106,12 +105,15 @@ describe('giving out finance access', () => {
     async (Dto) => {
       const body = plainToInstance(Dto as new () => object, {
         financeAccess: FinanceAccess.EDIT,
+        isPartner: true,
       });
       const errors = await validate(body, {
         whitelist: true,
         forbidNonWhitelisted: true,
       });
-      expect(errors.map((error) => error.property)).toContain('financeAccess');
+      expect(errors.map((error) => error.property)).toEqual(
+        expect.arrayContaining(['financeAccess', 'isPartner']),
+      );
     },
   );
 });

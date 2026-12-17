@@ -78,9 +78,9 @@ export class OrganizationService {
     }
   }
 
-  async create(dto: CreateOrganizationDto, actorId: string) {
+  async create(dto: CreateOrganizationDto, actorId: string, reservedId?: string) {
     await this.assertInvoiceCodeFree(dto.invoiceCode);
-    const org = await this.orgModel.create(dto).catch(this.rethrowCodeConflict);
+    const org = await this.orgModel.create(reservedId ? {...dto, _id: reservedId} : dto).catch(this.rethrowCodeConflict);
     await this.auditLog.record({
       actor: actorId,
       action: 'organization.create',

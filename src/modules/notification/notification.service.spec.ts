@@ -54,8 +54,26 @@ describe('NotificationService — email channel (Phase 5)', () => {
     service = module.get(NotificationService);
   });
 
+  it.each([
+    null,
+    { role: 'manager', isActive: false },
+    { role: 'employee', isActive: true },
+  ])(
+    'skips project messages for unavailable or ineligible recipients %j',
+    async (target) => {
+      users.findOne.mockResolvedValue(target);
+      await service.notify({
+        user: 'u1',
+        type: 'project_update',
+        title: 'Private update',
+      });
+      expect(model.create).not.toHaveBeenCalled();
+      expect(push.sendToUser).not.toHaveBeenCalled();
+    },
+  );
+
   it('pushes the notification to the user devices', async () => {
-    users.findOne.mockResolvedValue(null);
+    users.findOne.mockResolvedValue({ role: 'user', isActive: true });
     await service.notify({
       user: 'u1',
       type: 'invoice_sent',
@@ -72,7 +90,7 @@ describe('NotificationService — email channel (Phase 5)', () => {
   });
 
   it('always writes the in-app row, with or without an email option', async () => {
-    users.findOne.mockResolvedValue(null);
+    users.findOne.mockResolvedValue({ role: 'user', isActive: true });
     await service.notify({ user: 'u1', type: 'contract_sent', title: 'Hi' });
     expect(model.create).toHaveBeenCalledWith({
       user: 'u1',

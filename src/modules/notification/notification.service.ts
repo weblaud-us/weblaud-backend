@@ -65,6 +65,14 @@ export class NotificationService {
    */
   async notify(input: CreateNotificationInput): Promise<void> {
     const { email, ...record } = input;
+    const target = await this.users
+      .findOne(input.user.toString())
+      .catch(() => null);
+    if (!target || target.isActive === false) return;
+    const workNotice = /^(timesheet_|salary_)/.test(input.type);
+    if (target.role === 'employee' && !workNotice) return;
+    if (workNotice && !['admin', 'manager', 'employee'].includes(target.role))
+      return;
 
     try {
       await this.model.create(record);
@@ -114,8 +122,7 @@ export class NotificationService {
       if (!user?.email) return;
 
       const preferences = user.emailPreferences as
-        | Record<EmailCategory, boolean>
-        | undefined;
+        Record<EmailCategory, boolean> | undefined;
       if (preferences?.[email.category] === false) return;
 
       const secret = this.config.get<string>('mail.unsubscribeSecret');
@@ -159,9 +166,10 @@ export class NotificationService {
     }
   }
 
-  async findForUser(userId: string, unreadOnly = false) {
+  async findForUser(userId: string, unreadOnly = false, employee = false) {
     const query: Record<string, unknown> = { user: userId };
     if (unreadOnly) query.read = false;
+    if (employee) query.type = /^(timesheet_|salary_)/;
 
     return this.model.find(query).sort({ createdAt: -1 }).limit(100).lean();
   }
@@ -176,8 +184,12 @@ export class NotificationService {
   }
 
   /** Cheap poll target for the portal bell badge — see PortalNotificationsCount route. */
-  async countUnread(userId: string): Promise<number> {
-    return this.model.countDocuments({ user: userId, read: false });
+  async countUnread(userId: string, employee = false): Promise<number> {
+    return this.model.countDocuments({
+      user: userId,
+      read: false,
+      ...(employee && { type: /^(timesheet_|salary_)/ }),
+    });
   }
 
   async markRead(userId: string, id: string) {

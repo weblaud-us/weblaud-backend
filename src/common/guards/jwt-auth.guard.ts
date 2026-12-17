@@ -24,7 +24,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     return super.canActivate(context);
   }
 
-  handleRequest(err, user, info) {
+  handleRequest(err, user, info, context?) {
     if (err || !user) {
       // Handle different JWT error cases
       if (info?.name === 'TokenExpiredError') {
@@ -43,6 +43,31 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       throw new UnauthorizedException('Authentication failed');
     }
 
+    if (context) {
+      const http = context.switchToHttp();
+      const controller =
+        this.reflector.get<string>('path', context.getClass()) ?? '';
+      const handler =
+        this.reflector.get<string>('path', context.getHandler()) ?? '';
+      const path = [controller, handler]
+        .join('/')
+        .split('/')
+        .filter(Boolean)
+        .join('/');
+      if (/^(users|payroll|timesheets|work|finance)(\/|$)/.test(path))
+        http.getResponse().setHeader('Cache-Control', 'private, no-store');
+      if (
+        user.role === 'employee' &&
+        !/^(auth|work|payroll|timesheets|finance|portal\/(notifications|push))(\/|$)/.test(
+          path,
+        ) &&
+        path !== 'users/me'
+      ) {
+        throw new ForbiddenException(
+          'This page is not available to employee accounts.',
+        );
+      }
+    }
     return user;
   }
 }

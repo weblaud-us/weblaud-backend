@@ -38,15 +38,29 @@ import {
   ClientProjectStatus,
   MilestoneStatus,
 } from '../src/modules/client-project/schemas/client-project.schema';
-import { Feature, FeatureStatus } from '../src/modules/feature/schemas/feature.schema';
+import {
+  Feature,
+  FeatureStatus,
+} from '../src/modules/feature/schemas/feature.schema';
 import { Task, TaskStatus } from '../src/modules/task/schemas/task.schema';
-import { Contract, ContractStatus } from '../src/modules/contract/schemas/contract.schema';
+import {
+  Contract,
+  ContractStatus,
+} from '../src/modules/contract/schemas/contract.schema';
 import {
   ChangeRequest,
   ChangeRequestStatus,
 } from '../src/modules/change-request/schemas/change-request.schema';
-import { Approval, ApprovalStatus, ApprovalSubjectType } from '../src/modules/approval/schemas/approval.schema';
-import { Invoice, InvoiceStatus, InvoiceType } from '../src/modules/invoice/schemas/invoice.schema';
+import {
+  Approval,
+  ApprovalStatus,
+  ApprovalSubjectType,
+} from '../src/modules/approval/schemas/approval.schema';
+import {
+  Invoice,
+  InvoiceStatus,
+  InvoiceType,
+} from '../src/modules/invoice/schemas/invoice.schema';
 import { Role } from '../src/common/enum/user.role.enum';
 import { OrgRole } from '../src/common/enum/org-role.enum';
 
@@ -73,7 +87,9 @@ async function bootstrap() {
     const featureModel = app.get<Model<any>>(getModelToken(Feature.name));
     const taskModel = app.get<Model<any>>(getModelToken(Task.name));
     const contractModel = app.get<Model<any>>(getModelToken(Contract.name));
-    const changeRequestModel = app.get<Model<any>>(getModelToken(ChangeRequest.name));
+    const changeRequestModel = app.get<Model<any>>(
+      getModelToken(ChangeRequest.name),
+    );
     const approvalModel = app.get<Model<any>>(getModelToken(Approval.name));
     const invoiceModel = app.get<Model<any>>(getModelToken(Invoice.name));
 
@@ -90,12 +106,20 @@ async function bootstrap() {
     async function upsertUser(fields: Record<string, unknown>) {
       return userModel.findOneAndUpdate(
         { email: fields.email },
-        { ...fields, password: hashedPassword, isActive: true },
+        {
+          ...fields,
+          password: hashedPassword,
+          isActive: true,
+          hasActivated: true,
+        },
         { upsert: true, new: true },
       );
     }
 
-    async function upsertProject(name: string, fields: Record<string, unknown>) {
+    async function upsertProject(
+      name: string,
+      fields: Record<string, unknown>,
+    ) {
       return projectModel.findOneAndUpdate(
         { name, organization: fields.organization },
         { name, ...fields },
@@ -104,7 +128,11 @@ async function bootstrap() {
     }
 
     /** Features live in their own collection now (see feature.module.ts) — upserted by (project, title) so re-running the seed doesn't duplicate them. */
-    async function upsertFeature(projectId: unknown, order: number, fields: Record<string, unknown>) {
+    async function upsertFeature(
+      projectId: unknown,
+      order: number,
+      fields: Record<string, unknown>,
+    ) {
       return featureModel.findOneAndUpdate(
         { project: projectId, title: fields.title },
         { project: projectId, order, ...fields },
@@ -112,7 +140,10 @@ async function bootstrap() {
       );
     }
 
-    async function upsertTask(projectId: unknown, fields: Record<string, unknown>) {
+    async function upsertTask(
+      projectId: unknown,
+      fields: Record<string, unknown>,
+    ) {
       return taskModel.findOneAndUpdate(
         { project: projectId, title: fields.title },
         { project: projectId, ...fields },
@@ -160,6 +191,16 @@ async function bootstrap() {
     });
     logger.log(`PM (cross-org): ${pm.email} (${pm._id})`);
 
+    for (const kind of ['remote', 'onsite']) {
+      const employee = await upsertUser({
+        firstName: kind === 'remote' ? 'Rina' : 'Omar',
+        lastName: 'Demo',
+        email: kind + '@demo.weblaud.local',
+        role: Role.EMPLOYEE,
+      });
+      logger.log(`Employee (${kind}): ${employee.email} (${employee._id})`);
+    }
+
     // Team member on Acme's project only.
     const teamMember = await upsertUser({
       firstName: 'Jordan',
@@ -168,7 +209,9 @@ async function bootstrap() {
       role: Role.MANAGER,
       title: 'Senior Engineer',
     });
-    logger.log(`Team member (Acme only): ${teamMember.email} (${teamMember._id})`);
+    logger.log(
+      `Team member (Acme only): ${teamMember.email} (${teamMember._id})`,
+    );
 
     // Staff assigned to nothing — proves MANAGER role alone grants no
     // visibility; the portal project list must come back empty for this user.
@@ -192,7 +235,9 @@ async function bootstrap() {
       orgRole: OrgRole.CLIENT_ADMIN,
       title: 'Founder',
     });
-    logger.log(`Client admin (Acme): ${acmeClientAdmin.email} (${acmeClientAdmin._id})`);
+    logger.log(
+      `Client admin (Acme): ${acmeClientAdmin.email} (${acmeClientAdmin._id})`,
+    );
 
     const acmeClientViewer = await upsertUser({
       firstName: 'Val',
@@ -203,7 +248,9 @@ async function bootstrap() {
       orgRole: OrgRole.CLIENT_VIEWER,
       title: 'Marketing Lead',
     });
-    logger.log(`Client viewer (Acme): ${acmeClientViewer.email} (${acmeClientViewer._id})`);
+    logger.log(
+      `Client viewer (Acme): ${acmeClientViewer.email} (${acmeClientViewer._id})`,
+    );
 
     // Different organization entirely — proves org-scoped visibility: this
     // user must see Globex's project and must NOT see Acme's.
@@ -216,7 +263,9 @@ async function bootstrap() {
       orgRole: OrgRole.CLIENT_ADMIN,
       title: 'Ops Director',
     });
-    logger.log(`Client admin (Globex): ${globexClientAdmin.email} (${globexClientAdmin._id})`);
+    logger.log(
+      `Client admin (Globex): ${globexClientAdmin.email} (${globexClientAdmin._id})`,
+    );
 
     // ---------------- Projects ----------------
 
@@ -265,7 +314,8 @@ async function bootstrap() {
     // so the two don't look like copies of each other in the UI, and proves
     // "team: []" renders fine (no crash on an empty assignee list).
     const globexProject = await upsertProject('Globex Marketing Launch', {
-      description: 'Landing page, campaign tracking, and CRM integration for the Q4 product launch.',
+      description:
+        'Landing page, campaign tracking, and CRM integration for the Q4 product launch.',
       status: ClientProjectStatus.PLANNING,
       organization: globex._id,
       projectManager: pm._id,
@@ -296,8 +346,14 @@ async function bootstrap() {
     // ---------------- Features (own collection — see feature.module.ts) ----------------
 
     const [homepageFeature, calculatorFeature] = await Promise.all([
-      upsertFeature(acmeProject._id, 0, { title: 'New homepage design', status: FeatureStatus.DONE }),
-      upsertFeature(acmeProject._id, 1, { title: 'Pricing calculator', status: FeatureStatus.IN_PROGRESS }),
+      upsertFeature(acmeProject._id, 0, {
+        title: 'New homepage design',
+        status: FeatureStatus.DONE,
+      }),
+      upsertFeature(acmeProject._id, 1, {
+        title: 'Pricing calculator',
+        status: FeatureStatus.IN_PROGRESS,
+      }),
     ]);
     await upsertFeature(acmeProject._id, 2, {
       title: 'Blog / insights section',
@@ -309,8 +365,14 @@ async function bootstrap() {
     });
     logger.log(`Features seeded for ${acmeProject.name}`);
 
-    await upsertFeature(globexProject._id, 0, { title: 'Landing page', status: FeatureStatus.IN_PROGRESS });
-    await upsertFeature(globexProject._id, 1, { title: 'CRM integration', status: FeatureStatus.PLANNED });
+    await upsertFeature(globexProject._id, 0, {
+      title: 'Landing page',
+      status: FeatureStatus.IN_PROGRESS,
+    });
+    await upsertFeature(globexProject._id, 1, {
+      title: 'CRM integration',
+      status: FeatureStatus.PLANNED,
+    });
     await upsertFeature(globexProject._id, 2, {
       title: 'Campaign analytics dashboard',
       status: FeatureStatus.PLANNED,
@@ -390,7 +452,8 @@ async function bootstrap() {
       { title: 'Add live chat widget', project: acmeProject._id },
       {
         title: 'Add live chat widget',
-        description: 'Client asked for an Intercom-style chat bubble on every page.',
+        description:
+          'Client asked for an Intercom-style chat bubble on every page.',
         project: acmeProject._id,
         priceAmount: 1500,
         currency: 'USD',
@@ -405,7 +468,8 @@ async function bootstrap() {
       { title: 'Homepage design v2', project: acmeProject._id },
       {
         title: 'Homepage design v2',
-        description: 'Final homepage design, ready for client sign-off before development starts.',
+        description:
+          'Final homepage design, ready for client sign-off before development starts.',
         project: acmeProject._id,
         subjectType: ApprovalSubjectType.DELIVERABLE,
         status: ApprovalStatus.PENDING,
@@ -415,7 +479,9 @@ async function bootstrap() {
     );
     logger.log(`Approval: ${approval.title} (${approval._id})`);
 
-    const invoiceLineItems = [{ description: 'Design phase — 50% milestone', qty: 1, unitPrice: 2000 }];
+    const invoiceLineItems = [
+      { description: 'Design phase — 50% milestone', qty: 1, unitPrice: 2000 },
+    ];
     const invoice = await invoiceModel.findOneAndUpdate(
       { number: 'INV-DEMO-0001' },
       {
@@ -438,14 +504,30 @@ async function bootstrap() {
     logger.log(`Invoice: ${invoice.number} (${invoice._id})`);
 
     logger.log('');
-    logger.log('Demo data ready — see TESTING.md for what to check with each account.');
-    logger.log(`  Admin              — admin@demo.weblaud.local / ${DEMO_PASSWORD}`);
-    logger.log(`  PM (both projects) — pm@demo.weblaud.local / ${DEMO_PASSWORD}`);
-    logger.log(`  Staff (Acme only)  — dev@demo.weblaud.local / ${DEMO_PASSWORD}`);
-    logger.log(`  Staff (unassigned) — unassigned@demo.weblaud.local / ${DEMO_PASSWORD}`);
-    logger.log(`  Client admin (Acme)   — client@demo.weblaud.local / ${DEMO_PASSWORD}`);
-    logger.log(`  Client viewer (Acme)  — viewer@demo.weblaud.local / ${DEMO_PASSWORD}`);
-    logger.log(`  Client admin (Globex) — client2@demo.weblaud.local / ${DEMO_PASSWORD}`);
+    logger.log(
+      'Demo data ready — see TESTING.md for what to check with each account.',
+    );
+    logger.log(
+      `  Admin              — admin@demo.weblaud.local / ${DEMO_PASSWORD}`,
+    );
+    logger.log(
+      `  PM (both projects) — pm@demo.weblaud.local / ${DEMO_PASSWORD}`,
+    );
+    logger.log(
+      `  Staff (Acme only)  — dev@demo.weblaud.local / ${DEMO_PASSWORD}`,
+    );
+    logger.log(
+      `  Staff (unassigned) — unassigned@demo.weblaud.local / ${DEMO_PASSWORD}`,
+    );
+    logger.log(
+      `  Client admin (Acme)   — client@demo.weblaud.local / ${DEMO_PASSWORD}`,
+    );
+    logger.log(
+      `  Client viewer (Acme)  — viewer@demo.weblaud.local / ${DEMO_PASSWORD}`,
+    );
+    logger.log(
+      `  Client admin (Globex) — client2@demo.weblaud.local / ${DEMO_PASSWORD}`,
+    );
   } finally {
     await app.close();
   }

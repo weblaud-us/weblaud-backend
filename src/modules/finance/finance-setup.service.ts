@@ -9,7 +9,8 @@ import { ClientSession, Model, Types } from 'mongoose';
 import { FinanceAccess } from 'src/common/enum/finance-access.enum';
 import { User, UserDocument } from 'src/modules/users/schemas/user.schema';
 import { FinancePersonDto } from './dto/finance-setup.dto';
-import { FINANCE_STAFF_ROLES } from './finance-access.guard';
+import { eligible, requirePartner } from '../work/access';
+import { lockWork } from '../work/models';
 import {
   FinanceActor,
   FinanceHistoryService,
@@ -74,6 +75,7 @@ export class FinanceSetupService {
 
   setDefaultRate(defaultRate: number, actor: FinanceActor) {
     return this.history.save(actor, async (session) => {
+      await lockWork(this.users.db, session, 'account');
       const current = await this.settings
         .findById(FINANCE_SETTINGS_ID)
         .session(session)
@@ -104,6 +106,7 @@ export class FinanceSetupService {
   createPerson(dto: FinancePersonDto, actor: FinanceActor) {
     return this.history
       .save(actor, async (session) => {
+        await lockWork(this.users.db, session, 'account');
         await this.assertNameFree(dto.name, session);
         const [person] = await this.people.create([{ ...dto }], { session });
         return {
@@ -124,6 +127,7 @@ export class FinanceSetupService {
   updatePerson(id: string, dto: FinancePersonDto, actor: FinanceActor) {
     return this.history
       .save(actor, async (session) => {
+        await lockWork(this.users.db, session, 'account');
         const person = await this.people.findById(id).session(session);
         if (!person) throw new NotFoundException('Person not found');
         await this.assertNameFree(dto.name, session, id);
@@ -154,28 +158,24 @@ export class FinanceSetupService {
       .catch(explainDuplicate);
   }
 
-  /** Admins only — see FinanceAccessController. */
-  setAccess(userId: string, access: FinanceAccess, actor: FinanceActor) {
+  setAccess(userId: string, isPartner: boolean, actor: FinanceActor) {
     return this.history.save(actor, async (session) => {
+      await lockWork(this.users.db, session, 'account');
+      const current = await this.users.findById(actor.id).session(session);
+      requirePartner(current, userId, true);
       const user = await this.users.findById(userId).session(session);
       if (!user) throw new NotFoundException('User not found');
-      if (
-        access !== FinanceAccess.NONE &&
-        !FINANCE_STAFF_ROLES.includes(user.role)
-      ) {
+      if (!eligible(user.role) || !user.isActive)
         throw new BadRequestException(
-          'Only admin and staff accounts can be given access to Finance.',
+          'Choose an active employee, manager or admin.',
         );
-      }
-
-      const saved = { _id: String(user._id), financeAccess: access };
-      const before = { access: user.financeAccess ?? FinanceAccess.NONE };
-      const after = { access };
+      const before = { isPartner: !!user.isPartner },
+        after = { isPartner };
+      const saved = { _id: userId, isPartner };
       if (unchanged(before, after)) return { saved, row: null };
-
       await this.users.updateOne(
         { _id: user._id },
-        { $set: { financeAccess: access } },
+        { $set: { isPartner, financeAccess: FinanceAccess.NONE } },
         { session },
       );
       return {
@@ -184,7 +184,7 @@ export class FinanceSetupService {
           action: FinanceAction.UPDATED,
           entity: FinanceSubject.ACCESS,
           entityId: user._id as Types.ObjectId,
-          label: `${user.firstName} ${user.lastName}`.trim(),
+          label: user.firstName + ' ' + user.lastName,
           before,
           after,
         },

@@ -23,6 +23,18 @@ export const FinanceBySchema = SchemaFactory.createForClass(FinanceBy);
  */
 @Schema({ timestamps: true, versionKey: false })
 export class FinanceEntry {
+  @Prop({
+    type: new MongooseSchema(
+      {
+        kind: { type: String, enum: ['payroll'] },
+        payment: MongooseSchema.Types.ObjectId,
+        month: String,
+      },
+      { _id: false },
+    ),
+    default: null,
+  })
+  source?: { kind: 'payroll'; payment: Types.ObjectId; month: string } | null;
   @Prop({ type: String, enum: FinanceEntryType, required: true })
   type: FinanceEntryType;
 

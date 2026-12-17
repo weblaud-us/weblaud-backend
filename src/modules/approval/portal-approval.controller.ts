@@ -12,6 +12,11 @@ export class PortalApprovalController {
     return this.service.findForPortalUser(req.user);
   }
 
+  @Post(':id/revision-task/:task')
+  task(@Param('id') id: string, @Param('task') task: string, @Req() req) {
+    return this.service.linkTask(id, task, req.user);
+  }
+
   @Post(':id/approve')
   approve(@Param('id') id: string, @Body() dto: DecideApprovalDto, @Req() req) {
     return this.service.approve(id, dto, req.user);

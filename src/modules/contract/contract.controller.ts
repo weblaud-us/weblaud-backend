@@ -107,7 +107,7 @@ export class ContractController {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
-      `inline; filename=document-${id}-signed.pdf`,
+      `inline; filename=WebLaud-Signed-${id}.pdf`,
     );
     await this.service.streamSignedCopyAsAdmin(id, res);
   }

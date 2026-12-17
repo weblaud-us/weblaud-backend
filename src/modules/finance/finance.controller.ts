@@ -46,7 +46,7 @@ import { FinanceSetupService } from './finance-setup.service';
 import { FinanceService } from './finance.service';
 
 /** The signed-in person, as the history will name them. */
-const Actor = createParamDecorator(
+export const Actor = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): FinanceActor => {
     const req = ctx
       .switchToHttp()
@@ -172,11 +172,7 @@ export class FinanceController {
   }
 }
 
-/**
- * Who may open Finance. Any admin can set it, with or without access of their
- * own, because someone has to be able to give it out the first time. Every
- * change goes into the finance history.
- */
+/** Partner administration also requires active partnership inside the transaction. */
 @Controller('finance/access')
 @UseGuards(RolesGuard)
 @Roles(Role.ADMIN)
@@ -189,6 +185,6 @@ export class FinanceAccessController {
     @Body() dto: SetFinanceAccessDto,
     @Actor() actor: FinanceActor,
   ) {
-    return this.setup.setAccess(userId, dto.access, actor);
+    return this.setup.setAccess(userId, dto.isPartner, actor);
   }
 }

@@ -329,6 +329,11 @@ export class PortalDashboardService {
    * own slightly different Actor shape.
    */
   async attentionSummary(actor: any): Promise<PortalAttentionSummary> {
+    return buildSummary(await this.attentionSources(actor));
+  }
+
+  // The full action center must use the same access checks as the five-item preview.
+  async attentionSources(actor: any): Promise<AttentionSources> {
     const staff = this.isStaff(actor);
     // Resolved once and shared: each finder used to look up (and populate)
     // the actor's projects itself. undefined = every project (admin).
@@ -386,14 +391,14 @@ export class PortalDashboardService {
       );
     }
 
-    return buildSummary({
+    return {
       contracts,
       approvals,
       invoices,
       changeRequests: scopedChangeRequests,
       mentions,
       staff: staffSources,
-    });
+    };
   }
 
   /**

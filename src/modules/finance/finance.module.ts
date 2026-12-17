@@ -37,6 +37,12 @@ import {
     ]),
   ],
   controllers: [FinanceController, FinanceAccessController],
+  exports: [
+    FinanceService,
+    FinanceSetupService,
+    FinanceHistoryService,
+    MongooseModule,
+  ],
   providers: [FinanceService, FinanceSetupService, FinanceHistoryService],
 })
 export class FinanceModule {}

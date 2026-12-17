@@ -9,6 +9,7 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { Role } from 'src/common/enum/user.role.enum';
 import { OrgRole } from 'src/common/enum/org-role.enum';
 
@@ -49,6 +50,7 @@ export class UpdateUserDto {
 
   /** Deactivate/reactivate — the reversible alternative to DELETE /users/:id. */
   @IsOptional()
+  @Transform(({ obj }) => obj.isActive)
   @IsBoolean()
   isActive?: boolean;
 

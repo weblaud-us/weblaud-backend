@@ -75,7 +75,7 @@ export class PublicContractController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async signedCopy(@Param('token') token: string, @Res() res: Response) {
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'inline; filename=document-signed.pdf');
+    res.setHeader('Content-Disposition', 'inline; filename=WebLaud-Signed.pdf');
     await this.service.streamSignedCopyByToken(token, res);
   }
 }

@@ -9,7 +9,7 @@
     {{else}}
       WebLaud has
     {{/if}}
-    invited you to the client portal, where you can track project progress, updates, files, and invoices.
+    {{#if forTeam}}invited you to the team workspace. Sign in to see your work and account details.{{else}}invited you to the client portal, where you can track project progress, updates, files, and invoices.{{/if}}
   </p>
 
   <p style="margin: 28px 0;">
@@ -21,7 +21,7 @@
     </a>
   </p>
 
-  <p>This link is valid for {{ttlHours}} hours. If it expires, ask your project manager to resend it.</p>
+  <p>This link is valid for {{ttlHours}} hours. If it expires, ask your administrator to resend it.</p>
 
   <p>If you weren't expecting this, you can safely ignore this email.</p>
 

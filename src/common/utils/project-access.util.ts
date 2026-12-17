@@ -111,7 +111,9 @@ export function isProjectManager(
   user: ProjectAccessActor,
 ): boolean {
   if (user.role === Role.ADMIN) return true;
-  return idsMatch(project.projectManager, user._id);
+  return (
+    user.role === Role.MANAGER && idsMatch(project.projectManager, user._id)
+  );
 }
 
 /** True if the user is on the project's team (a developer on it). PM/admin are not implicitly team. */
@@ -119,7 +121,10 @@ export function isProjectTeam(
   project: ProjectAccessSubject,
   user: ProjectAccessActor,
 ): boolean {
-  return (project.team ?? []).some((t) => idsMatch(t, user._id));
+  return (
+    (user.role === Role.MANAGER || user.role === Role.ADMIN) &&
+    (project.team ?? []).some((t) => idsMatch(t, user._id))
+  );
 }
 
 /**

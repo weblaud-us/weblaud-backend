@@ -1,5 +1,7 @@
 import {
+  IsDateString,
   IsEnum,
+  MaxLength,
   IsMongoId,
   IsNotEmpty,
   IsOptional,
@@ -16,11 +18,17 @@ export class CreateApprovalDto {
   @IsMongoId()
   subjectId?: string;
 
+  @IsOptional()
+  @IsDateString({ strict: true })
+  dueDate?: string;
+
   @IsNotEmpty()
+  @MaxLength(200)
   @IsString()
   title: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(4000)
   description?: string;
 }

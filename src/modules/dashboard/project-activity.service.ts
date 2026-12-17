@@ -132,7 +132,7 @@ export class ProjectActivityService {
           .find(fileQuery)
           .sort({ createdAt: -1 })
           .limit(ACTIVITY_LIMIT)
-          .select('name createdAt')
+          .select('name version createdAt')
           .lean(),
         this.approvals
           .find({
@@ -189,7 +189,7 @@ export class ProjectActivityService {
       ...files.map((f: any) => ({
         _id: String(f._id),
         type: 'file_shared' as const,
-        title: `${isClient ? 'File shared' : 'File uploaded'}: ${f.name}`,
+        title: `${isClient ? 'File shared' : 'File uploaded'}: ${f.name}${f.version > 1 ? ' · v' + f.version : ''}`,
         at: f.createdAt,
         link: portalProjectLink(projectId, 'files'),
       })),

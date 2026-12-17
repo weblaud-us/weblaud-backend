@@ -127,6 +127,7 @@ export class MailService {
     acceptUrl: string;
     ttlHours: number;
     inviterOrg?: string;
+    forTeam?: boolean;
   }) {
     return {
       to: options.to,
@@ -137,6 +138,7 @@ export class MailService {
         acceptUrl: options.acceptUrl,
         ttlHours: options.ttlHours,
         inviterOrg: options.inviterOrg,
+        forTeam: options.forTeam,
       },
     };
   }
@@ -147,6 +149,7 @@ export class MailService {
     acceptUrl: string;
     ttlHours: number;
     inviterOrg?: string;
+    forTeam?: boolean;
   }) {
     return this.sendEmail(this.inviteEmail(options));
   }
@@ -162,6 +165,7 @@ export class MailService {
     acceptUrl: string;
     ttlHours: number;
     inviterOrg?: string;
+    forTeam?: boolean;
   }): void {
     this.sendEmailInBackground(this.inviteEmail(options));
   }

@@ -73,6 +73,7 @@ export const ProjectTimelineSchema =
 
 @Schema({ timestamps: true })
 export class ClientProject {
+  declare createdAt: Date;
   @Prop({ required: true, trim: true })
   name: string;
 
@@ -118,6 +119,15 @@ export class ClientProject {
   // because an update and the board disagreed.
   @Prop({ default: 0, min: 0, max: 100 })
   progress: number;
+
+  // Created explicitly on new projects only. Historical projects retain their lifecycle.
+  @Prop({ type: Object, select: false })
+  kickoff?: {
+    revision: number;
+    activatedAt?: Date;
+    activatedBy?: string;
+    marks: Record<string, { by: string; at: Date; skip?: string }>;
+  };
 
   @Prop()
   coverImage?: string;

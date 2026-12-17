@@ -6,6 +6,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { eligible, requirePartner } from '../work/access';
+import { lockWork } from '../work/models';
 import { Model } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
@@ -53,6 +55,7 @@ export class UsersService {
     const hashedPassword = await bcrypt.hash(dto.password, 10);
     const user = new this.userModel({
       ...dto,
+      hasActivated: true,
       password: hashedPassword,
     });
     return user.save();
@@ -211,6 +214,13 @@ export class UsersService {
     // It's handled here rather than in update(), which AuthService's
     // self-service password reset also goes through and which must never
     // start re-issuing invites.
+    if (
+      [dto.role, dto.email, dto.password, dto.isActive].some(
+        (value) => value === null,
+      )
+    ) {
+      throw new BadRequestException('Account fields cannot be null.');
+    }
     let reissueInvite = false;
 
     if (dto.email !== undefined) {
@@ -250,7 +260,56 @@ export class UsersService {
       dto.email = email;
     }
 
-    const updated = await this.update(id, dto);
+    if (dto.password) dto.password = await bcrypt.hash(dto.password, 10);
+    const updated = await this.userModel.db.transaction(async (session) => {
+      await lockWork(this.userModel.db, session, 'account');
+      const current = await this.userModel
+        .findById(id)
+        .select('+password')
+        .session(session);
+      if (!current) throw new NotFoundException('User not found');
+      const actor = await this.userModel.findById(actorId).session(session);
+      if (!actor?.isActive || actor.role !== Role.ADMIN)
+        throw new BadRequestException('Admin required.');
+      if (dto.isActive && !current.isActive && !current.password)
+        throw new ConflictException(
+          'Accept the invitation before activating this account.',
+        );
+      if (current.isPartner) {
+        if (dto.isActive === false || (dto.role && !eligible(dto.role)))
+          throw new ConflictException('Revoke partner access first.');
+        if (
+          (dto.role !== undefined && dto.role !== current.role) ||
+          dto.password !== undefined ||
+          (dto.email !== undefined && dto.email !== current.email)
+        )
+          requirePartner(actor, id, true);
+      }
+      if (
+        dto.email !== undefined &&
+        dto.email !== current.email &&
+        (current.isActive || current.hasActivated)
+      )
+        throw new ConflictException('This account has already been activated.');
+      const profile = await this.userModel.db
+        .collection('employmentprofiles')
+        .findOne({ user: current._id }, { session });
+      if (
+        profile &&
+        !profile.endDate &&
+        (dto.isActive === false || (dto.role && !eligible(dto.role)))
+      )
+        throw new ConflictException('End employment first.');
+      if ((dto.role ?? current.role) === Role.EMPLOYEE) {
+        const { organization, orgRole, ...staffFields } = dto;
+        return this.userModel.findByIdAndUpdate(
+          id,
+          { $set: staffFields, $unset: { organization: 1, orgRole: 1 } },
+          { new: true, session },
+        );
+      }
+      return this.userModel.findByIdAndUpdate(id, dto, { new: true, session });
+    });
     if (!updated) throw new NotFoundException('User not found');
     await this.auditLog.record({
       actor: actorId,
@@ -279,7 +338,29 @@ export class UsersService {
   }
 
   async remove(id: string, actorId: string) {
-    const deleted = await this.userModel.findByIdAndDelete(id);
+    const deleted = await this.userModel.db.transaction(async (session) => {
+      await lockWork(this.userModel.db, session, 'account');
+      const target = await this.userModel.findById(id).session(session);
+      if (target?.isPartner)
+        throw new ConflictException('Revoke partner access first.');
+      if (target)
+        for (const collection of [
+          'employmentprofiles',
+          'timesheetdays',
+          'workmonths',
+          'payrollpayments',
+        ]) {
+          if (
+            await this.userModel.db
+              .collection(collection)
+              .findOne({ user: target._id }, { session })
+          )
+            throw new ConflictException(
+              'Employment history must be retained. Deactivate this account instead.',
+            );
+        }
+      return this.userModel.findByIdAndDelete(id, { session });
+    });
     if (!deleted) throw new NotFoundException('User not found');
     await this.auditLog.record({
       actor: actorId,
@@ -538,8 +619,10 @@ export class UsersService {
       lastName: dto.lastName,
       email: dto.email,
       role: dto.role,
-      organization: dto.organization,
-      orgRole: dto.orgRole,
+      ...(dto.role === Role.USER && {
+        organization: dto.organization,
+        orgRole: dto.orgRole,
+      }),
       isActive: false,
     });
 
@@ -560,7 +643,7 @@ export class UsersService {
   async resendInvite(id: string, inviterOrgName?: string) {
     const user = await this.userModel.findById(id);
     if (!user) throw new NotFoundException('User not found');
-    if (user.isActive) {
+    if (user.isActive || user.hasActivated || user.isPartner) {
       throw new BadRequestException('User has already accepted their invite');
     }
 
@@ -610,6 +693,7 @@ export class UsersService {
       acceptUrl,
       ttlHours,
       inviterOrg: inviterOrgName,
+      forTeam: user.role !== Role.USER,
     });
   }
 
@@ -650,6 +734,7 @@ export class UsersService {
       {
         password: hashedPassword,
         isActive: true,
+        hasActivated: true,
         $unset: { inviteToken: 1, inviteTokenExpires: 1 },
       },
       { new: true },

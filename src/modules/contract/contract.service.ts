@@ -10,7 +10,8 @@ import { InjectModel } from '@nestjs/mongoose';
 import { FilterQuery, Model } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
-import PDFDocument from 'pdfkit';
+import { certificatePdf } from '../documents/certificate';
+import { LOGO_MARK } from '../invoice/pdf/logo';
 import { PDFDocument as PdfLibDocument, StandardFonts, rgb } from 'pdf-lib';
 import { UploadService } from '@weblaud/upload-pro';
 import {
@@ -147,21 +148,31 @@ export class ContractService {
     const unset: Record<string, ''> = {};
 
     if (file) {
-      if (contract.documentUrl) await this.deleteFile(contract.documentUrl);
       update.documentUrl = await this.uploadFile(file);
       update.version = contract.version + 1;
-      // The old hash describes bytes that are gone, so it has to go with
+      // The old hash describes the previous file, so it has to go with
       // them. $unset rather than `= undefined`: Mongoose strips undefined
       // values out of an update object, which would silently leave the
       // stale hash in place for the integrity check to compare against.
       unset.documentSha256 = '';
     }
 
-    return this.model.findByIdAndUpdate(
+    const saved = await this.model.findByIdAndUpdate(
       id,
       { $set: update, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
       { new: true },
     );
+    if (
+      saved &&
+      file &&
+      contract.documentUrl &&
+      contract.documentUrl !== update.documentUrl
+    ) {
+      await this.deleteFile(contract.documentUrl).catch(() =>
+        this.logger.warn(`Could not remove superseded file for document ${id}`),
+      );
+    }
+    return saved;
   }
 
   /**
@@ -839,7 +850,7 @@ export class ContractService {
   // ================================
 
   /**
-   * Streams a one-page PDF proving acceptance: who signed, when, from where.
+   * Streams a PDF proving acceptance: who signed, when, from where.
    * This is deliberately separate from the uploaded document — it's
    * generated fresh every time from the immutable acceptance record, so it
    * can never drift from what's actually stored.
@@ -868,48 +879,13 @@ export class ContractService {
     }
 
     const org = contract.organization as unknown as { name: string };
-    const doc = new PDFDocument({ size: 'A4', margin: 56 });
-    doc.pipe(res);
-
-    doc.fontSize(20).text('Certificate of Acceptance', { align: 'left' });
-    doc.moveDown();
-    doc
-      .fontSize(11)
-      .fillColor('#444')
-      .text(`${this.titleCase(this.typeLabel(contract))}: ${contract.title}`);
-    doc.text(`Organization: ${org?.name ?? contract.recipient?.name ?? ''}`);
-    doc.text(`Version: ${contract.version}`);
-    doc.moveDown();
-
-    doc.fillColor('#000').fontSize(13).text('Acceptance record');
-    doc.moveDown(0.5);
-    doc.fontSize(11).fillColor('#444');
-    doc.text(`Accepted by: ${contract.acceptance.name}`);
-    doc.text(`Accepted at: ${contract.acceptance.acceptedAt.toUTCString()}`);
-    doc.text(`IP address: ${contract.acceptance.ip}`);
-    doc.text(`User agent: ${contract.acceptance.userAgent}`);
-
-    if (contract.acceptance.signatureImage?.startsWith('data:image/')) {
-      doc.moveDown();
-      doc.fontSize(11).fillColor('#000').text('Signature:');
-      try {
-        const base64 = contract.acceptance.signatureImage.split(',')[1];
-        doc.image(Buffer.from(base64, 'base64'), { fit: [240, 100] });
-      } catch {
-        // Malformed signature data shouldn't break certificate generation —
-        // the typed name above is still legally the acceptance record.
-      }
-    }
-
-    doc.moveDown(2);
-    doc
-      .fontSize(9)
-      .fillColor('#888')
-      .text(
-        'This certificate was generated automatically by the WebLaud client portal from the stored acceptance record and cannot be edited.',
-      );
-
-    doc.end();
+    res.end(
+      await certificatePdf(
+        contract,
+        'acceptance',
+        org?.name ?? contract.recipient?.name,
+      ),
+    );
   }
 
   /**
@@ -1005,172 +981,44 @@ export class ContractService {
     }
 
     const font = await pdf.embedFont(StandardFonts.Helvetica);
-    const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
     const ref = contract._id.toString();
     const pages = pdf.getPages();
 
     pages.forEach((page, index) => {
       const stamp = `Electronically signed via WebLaud · ref ${ref} · page ${index + 1} of ${pages.length}`;
-      page.drawText(stamp, {
-        x: 36,
-        y: 16,
-        size: 7,
-        font,
-        color: rgb(0.45, 0.45, 0.45),
-      });
-    });
-
-    await this.drawCertificatePage(pdf, contract, font, bold);
-
-    res.end(Buffer.from(await pdf.save()));
-  }
-
-  private async drawCertificatePage(
-    pdf: PdfLibDocument,
-    contract: ContractDocument,
-    font: Awaited<ReturnType<PdfLibDocument['embedFont']>>,
-    bold: Awaited<ReturnType<PdfLibDocument['embedFont']>>,
-  ) {
-    // A4 in points, matching the acceptance certificate above.
-    const page = pdf.addPage([595.28, 841.89]);
-    const left = 56;
-    let y = 785;
-
-    const ink = rgb(0.07, 0.07, 0.07);
-    const muted = rgb(0.42, 0.42, 0.42);
-
-    const line = (
-      text: string,
-      opts: { size?: number; bold?: boolean; gap?: number; color?: typeof ink } = {},
-    ) => {
-      const size = opts.size ?? 10;
-      page.drawText(text, {
-        x: left,
-        y,
-        size,
-        font: opts.bold ? bold : font,
-        color: opts.color ?? ink,
-      });
-      y -= size + (opts.gap ?? 5);
-    };
-
-    const rule = () => {
-      page.drawLine({
-        start: { x: left, y: y + 4 },
-        end: { x: 539, y: y + 4 },
-        thickness: 0.5,
-        color: rgb(0.85, 0.85, 0.85),
-      });
-      y -= 12;
-    };
-
-    line('Signature Certificate', { size: 20, bold: true, gap: 10 });
-    line(
-      `${this.titleCase(this.typeLabel(contract))} · ${contract.title}`,
-      { size: 11, color: muted, gap: 4 },
-    );
-    line(`Version ${contract.version} · Reference ${contract._id.toString()}`, {
-      size: 9,
-      color: muted,
-      gap: 10,
-    });
-    if (contract.documentSha256) {
-      line(`SHA-256 of the signed file: ${contract.documentSha256}`, {
-        size: 7.5,
-        color: muted,
-        gap: 12,
-      });
-    }
-    rule();
-
-    const signatureBlock = async (
-      heading: string,
-      record: Contract['acceptance'],
-    ) => {
-      line(heading, { size: 12, bold: true, gap: 8 });
-      if (!record) {
-        line('Not yet signed.', { size: 10, color: muted, gap: 14 });
-        return;
-      }
-      line(`Name: ${record.name}`);
-      if (record.signerTitle) line(`Title: ${record.signerTitle}`);
-      if (record.email) line(`Email: ${record.email}`);
-      line(`Signed at: ${record.acceptedAt.toUTCString()}`);
-      line(`IP address: ${record.ip}`);
-      line(`Signed via: ${record.via === SignatureChannel.LINK ? 'secure email link' : 'client portal'}`);
-      line(this.truncate(`Device: ${record.userAgent}`, 110), {
-        size: 8,
-        color: muted,
-        gap: 8,
-      });
-
-      // The drawn signature is decoration on top of the record above: a
-      // malformed or unsupported data URL must never be what stops a signed
-      // copy being produced, so every failure here falls through to the
-      // typed name, which is the signature of record either way.
-      if (record.signatureImage?.startsWith('data:image/png')) {
-        try {
-          const bytes = Buffer.from(
-            record.signatureImage.split(',')[1] ?? '',
-            'base64',
-          );
-          const image = await pdf.embedPng(bytes);
-          const scaled = image.scale(Math.min(1, 180 / image.width));
-          page.drawImage(image, {
-            x: left,
-            y: y - scaled.height,
-            width: scaled.width,
-            height: scaled.height,
-          });
-          y -= scaled.height + 10;
-        } catch {
-          this.logger.warn(
-            `Signed copy: skipped an unreadable signature image on contract ${contract._id.toString()}`,
-          );
-        }
-      }
-      y -= 8;
-    };
-
-    await signatureBlock('Signed by the client', contract.acceptance);
-    rule();
-    if (contract.requiresCountersign || contract.countersignature) {
-      await signatureBlock(
-        'Countersigned for WebLaud LLC',
-        contract.countersignature,
+      // Keep the mark and reference in the existing stamp area, even on narrow pages.
+      const { x, y, width } = page.getCropBox();
+      const scale = Math.min(
+        1,
+        width / (font.widthOfTextAtSize(stamp, 7) + 90),
       );
-      rule();
-    }
-
-    line('Audit trail', { size: 12, bold: true, gap: 8 });
-    const trail: [string, Date | undefined][] = [
-      ['Created', (contract as unknown as { createdAt?: Date }).createdAt],
-      ['Sent', contract.sentAt],
-      ['First opened', contract.firstViewedAt],
-      ['Signed by client', contract.acceptance?.acceptedAt],
-      ['Countersigned', contract.countersignature?.acceptedAt],
-    ];
-    for (const [label, at] of trail) {
-      if (!at) continue;
-      line(`${label}: ${at.toUTCString()}`, { size: 9, color: muted, gap: 3 });
-    }
-    if (contract.viewCount) {
-      line(`Opened ${contract.viewCount} time(s) before signing`, {
-        size: 9,
-        color: muted,
-        gap: 3,
+      for (const path of LOGO_MARK) {
+        page.drawSvgPath(path, {
+          x: x + 34 * scale,
+          y: y + 25 * scale,
+          scale: 0.105 * scale,
+          color: rgb(10 / 255, 132 / 255, 1),
+        });
+      }
+      page.drawText(stamp, {
+        x: x + 54 * scale,
+        y: y + 16 * scale,
+        size: 7 * scale,
+        font,
+        color: rgb(0.26, 0.34, 0.45),
       });
-    }
+    });
 
-    y -= 14;
-    line(
-      'This certificate was generated by WebLaud from the stored signature records and cannot be edited.',
-      { size: 8, color: muted, gap: 2 },
+    const certificate = await PdfLibDocument.load(
+      await certificatePdf(contract, 'signature'),
     );
-    line(
-      'The SHA-256 above identifies the exact file that was signed; any change to it invalidates this certificate.',
-      { size: 8, color: muted },
+    const records = await pdf.copyPages(
+      certificate,
+      certificate.getPageIndices(),
     );
+    for (const record of records) pdf.addPage(record);
+    pdf.setTitle('WebLaud · Signed copy · ' + contract.title);
+    res.end(Buffer.from(await pdf.save()));
   }
 
   // ================================
@@ -1183,10 +1031,6 @@ export class ContractService {
 
   private titleCase(value: string): string {
     return value.charAt(0).toUpperCase() + value.slice(1);
-  }
-
-  private truncate(value: string, max: number): string {
-    return value.length > max ? `${value.slice(0, max - 1)}…` : value;
   }
 
   private isSigned(contract: Pick<Contract, 'status'>): boolean {
@@ -1486,7 +1330,12 @@ export class ContractService {
     const uploaded = await this.uploadService.upload(file, {
       folder: 'contracts',
     });
-    return uploaded.url ?? uploaded.path ?? '';
+    // Local buffer uploads supply a location rather than a public URL.
+    const location =
+      uploaded.url || uploaded.path || uploaded.location || uploaded.key;
+    if (!location)
+      throw new BadRequestException('The document could not be stored.');
+    return location;
   }
 
   private async deleteFile(urlOrPath: string) {

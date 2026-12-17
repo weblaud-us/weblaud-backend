@@ -1,11 +1,17 @@
 import {
+  ConflictException,
   BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import {
+  ProjectFile,
+  FileVisibility,
+} from '../file/schemas/project-file.schema';
+import { Task } from '../task/schemas/task.schema';
+import { Model, Types } from 'mongoose';
 import {
   Approval,
   ApprovalDocument,
@@ -45,19 +51,109 @@ export class ApprovalService {
     assertProjectAccess(subject, actor);
     assertProjectManager(subject, actor);
 
-    const approval = await this.model.create({
-      ...dto,
-      project: projectId,
-      requestedBy: actor._id,
-    });
+    if (!dto.title.trim())
+      throw new BadRequestException('Enter the decision needed.');
+    const snapshot: Partial<Approval> & { _id?: Types.ObjectId } = {};
+    if (dto.subjectType === 'deliverable') {
+      if (!dto.subjectId)
+        throw new BadRequestException('Choose a client-visible file version.');
+      const files = this.model.db.model<ProjectFile>('ProjectFile');
+      const file = await files
+        .findOne({
+          _id: dto.subjectId,
+          project: projectId,
+          visibility: FileVisibility.CLIENT,
+        })
+        .lean();
+      if (!file)
+        throw new BadRequestException(
+          'Choose a client-visible file from this project.',
+        );
+      // An intermediate upload may never have been sent for review. Follow
+      // the same project's version chain to the nearest recorded decision.
+      let previous: { _id: Types.ObjectId; status: ApprovalStatus } | null =
+        null;
+      let parent = file.supersedes;
+      const seen = new Set<string>();
+      while (parent && !seen.has(String(parent))) {
+        seen.add(String(parent));
+        previous = await this.model
+          .findOne({
+            project: projectId,
+            subjectId: parent,
+            subjectType: 'deliverable',
+          })
+          .select('_id status')
+          .sort({ createdAt: -1 })
+          .lean();
+        if (previous) break;
+        const preceding = await files
+          .findOne({
+            _id: parent,
+            project: projectId,
+            visibility: FileVisibility.CLIENT,
+          })
+          .select('supersedes')
+          .lean();
+        parent = preceding?.supersedes;
+      }
+      if (previous?.status === ApprovalStatus.PENDING)
+        throw new ConflictException('Finish the previous review first.');
+      if (
+        await files.exists({
+          project: projectId,
+          supersedes: file._id,
+          visibility: FileVisibility.CLIENT,
+        })
+      )
+        throw new ConflictException('Select the latest file version.');
+      if (file.supersedes && !dto.description?.trim())
+        throw new BadRequestException('Describe what changed in this version.');
+      const pinned = await files
+        .findOneAndUpdate(
+          {
+            _id: file._id,
+            project: projectId,
+            visibility: FileVisibility.CLIENT,
+            version: file.version,
+          },
+          { $set: { reviewPinned: true } },
+          { new: true },
+        )
+        .lean();
+      if (!pinned)
+        throw new ConflictException('The file changed. Refresh and try again.');
+      // The file id is unique in the approval collection too. Concurrent sends cannot duplicate it.
+      Object.assign(snapshot, {
+        _id: file._id,
+        fileName: pinned.name,
+        fileVersion: pinned.version,
+        previousReview: previous?._id,
+      });
+    }
+    const approval = await this.model
+      .create({
+        ...dto,
+        ...snapshot,
+        project: projectId,
+        requestedBy: actor._id,
+      })
+      .catch((error) => {
+        if (error.code === 11000)
+          throw new ConflictException(
+            'This version already has a review. Open its history or upload a revision.',
+          );
+        throw error;
+      });
 
-    const clientIds = await this.projects.getClientUserIds(
+    const clientIds = await this.projects.getClientAdminIds(
       subject.organization.toString(),
     );
     await this.notifications.notifyMany(clientIds, {
       type: 'approval_requested',
       title: `Approval needed: ${approval.title}`,
-      link: portalProjectLink(projectId, 'approvals'),
+      link:
+        portalProjectLink(projectId, 'approvals') + '#record-' + approval._id,
       email: {
         category: 'approvals',
         subject: `Approval needed: ${approval.title}`,
@@ -109,6 +205,7 @@ export class ApprovalService {
     assertProjectAccess(subject, actor);
     return this.model
       .find({ project: projectId })
+      .select(actor.role === Role.USER ? '-revisionTask' : '+revisionTask')
       .sort({ createdAt: -1 })
       .populate('requestedBy', 'firstName lastName')
       .populate('decidedBy', 'firstName lastName')
@@ -175,64 +272,86 @@ export class ApprovalService {
     );
   }
 
-  async approve(id: string, dto: DecideApprovalDto, actor: Actor) {
+  async linkTask(id: string, taskId: string, actor: Actor) {
     const approval = await this.findAccessible(id, actor);
-    this.assertCanDecide(actor);
-    if (approval.status !== ApprovalStatus.PENDING) {
-      throw new BadRequestException('This approval has already been decided');
-    }
-
-    approval.status = ApprovalStatus.APPROVED;
-    approval.decidedBy = actor._id as any;
-    approval.decidedAt = new Date();
-    approval.comment = dto.comment;
-    await approval.save();
-
-    await this.notifications.notify({
-      user: approval.requestedBy,
-      type: 'approval_approved',
-      title: `Approved: ${approval.title}`,
-      link: portalProjectLink(approval.project, 'approvals'),
-    });
-
-    await this.auditLog.record({
-      actor: actor._id!.toString(),
-      action: 'approval.approved',
-      entityType: 'Approval',
-      entityId: id,
-    });
-
-    return approval;
+    const project = await this.projects.findAccessSubject(
+      String(approval.project),
+    );
+    assertProjectManager(project, actor);
+    if (
+      !Types.ObjectId.isValid(taskId) ||
+      !(await this.model.db.model<Task>('Task').exists({
+        _id: taskId,
+        project: approval.project,
+        assignee: { $in: [project.projectManager, ...project.team] },
+        dueDate: { $ne: null },
+      }))
+    )
+      throw new BadRequestException(
+        'Choose a project task with an assignee and due date.',
+      );
+    const linked = await this.model.updateOne(
+      { _id: id, status: ApprovalStatus.REJECTED, revisionTask: null },
+      { $set: { revisionTask: taskId } },
+    );
+    if (!linked.matchedCount)
+      throw new ConflictException('This decision cannot be linked again.');
+    return { ok: true };
   }
 
-  async reject(id: string, dto: DecideApprovalDto, actor: Actor) {
-    const approval = await this.findAccessible(id, actor);
+  approve(id: string, dto: DecideApprovalDto, actor: Actor) {
+    return this.decide(id, dto, actor, ApprovalStatus.APPROVED);
+  }
+  reject(id: string, dto: DecideApprovalDto, actor: Actor) {
+    return this.decide(id, dto, actor, ApprovalStatus.REJECTED);
+  }
+  private async decide(
+    id: string,
+    dto: DecideApprovalDto,
+    actor: Actor,
+    status: ApprovalStatus,
+  ) {
+    const current = await this.findAccessible(id, actor);
     this.assertCanDecide(actor);
-    if (approval.status !== ApprovalStatus.PENDING) {
-      throw new BadRequestException('This approval has already been decided');
-    }
-
-    approval.status = ApprovalStatus.REJECTED;
-    approval.decidedBy = actor._id as any;
-    approval.decidedAt = new Date();
-    approval.comment = dto.comment;
-    await approval.save();
-
+    if (current.fileVersion && actor.role !== Role.USER)
+      throw new ForbiddenException(
+        'A client administrator must decide this version.',
+      );
+    const change = status === ApprovalStatus.REJECTED;
+    if (change && !dto.comment?.trim())
+      throw new BadRequestException('Describe the changes needed.');
+    const approval = await this.model.findOneAndUpdate(
+      { _id: id, project: current.project, status: ApprovalStatus.PENDING },
+      {
+        $set: {
+          status,
+          decidedBy: actor._id,
+          decidedAt: new Date(),
+          comment: dto.comment?.trim() || '',
+        },
+      },
+      { new: true },
+    );
+    if (!approval)
+      throw new ConflictException(
+        'This review has already been decided. Refresh to see the result.',
+      );
+    const project = await this.projects.findAccessSubject(
+      String(approval.project),
+    );
     await this.notifications.notify({
-      user: approval.requestedBy,
-      type: 'approval_rejected',
-      title: `Rejected: ${approval.title}`,
+      user: project.projectManager || approval.requestedBy,
+      type: change ? 'approval_rejected' : 'approval_approved',
+      title: (change ? 'Changes requested: ' : 'Approved: ') + approval.title,
       body: dto.comment,
-      link: portalProjectLink(approval.project, 'approvals'),
+      link: portalProjectLink(approval.project, 'approvals') + '#record-' + id,
     });
-
     await this.auditLog.record({
-      actor: actor._id!.toString(),
-      action: 'approval.rejected',
+      actor: String(actor._id),
+      action: change ? 'approval.rejected' : 'approval.approved',
       entityType: 'Approval',
       entityId: id,
     });
-
     return approval;
   }
 }

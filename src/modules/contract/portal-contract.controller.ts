@@ -64,7 +64,7 @@ export class PortalContractController {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
-      `inline; filename=contract-${id}-certificate.pdf`,
+      `inline; filename=WebLaud-Certificate-${id}.pdf`,
     );
     await this.service.streamAcceptanceCertificate(id, req.user, res);
   }
@@ -75,7 +75,7 @@ export class PortalContractController {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
-      `inline; filename=document-${id}-signed.pdf`,
+      `inline; filename=WebLaud-Signed-${id}.pdf`,
     );
     await this.service.streamSignedCopy(id, req.user, res);
   }

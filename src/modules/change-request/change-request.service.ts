@@ -80,7 +80,7 @@ export class ChangeRequestService {
       requestedBy: actor._id,
     });
 
-    const clientIds = await this.projects.getClientUserIds(
+    const clientIds = await this.projects.getClientAdminIds(
       subject.organization.toString(),
     );
     await this.notifications.notifyMany(clientIds, {
@@ -172,15 +172,20 @@ export class ChangeRequestService {
     changeRequest.status = ChangeRequestStatus.QUOTED;
     await changeRequest.save();
 
-    await this.notifications.notify({
-      user: changeRequest.requestedBy,
+    // The original requester may have left or lost approval rights.
+    const admins = await this.projects.getClientAdminIds(
+      subject.organization.toString(),
+    );
+    const requester = String(changeRequest.requestedBy);
+    const recipients = admins.includes(requester) ? [requester] : admins;
+    await this.notifications.notifyMany(recipients, {
       type: 'change_request_quoted',
-      title: `Your scope request was priced: ${changeRequest.title}`,
+      title: `Scope request priced: ${changeRequest.title}`,
       body: `${dto.priceAmount} ${currency} — awaiting your approval.`,
       link: portalProjectLink(changeRequest.project, 'changes'),
       email: {
         category: 'changeRequests',
-        subject: `Your scope request was priced: ${changeRequest.title}`,
+        subject: `Scope request priced: ${changeRequest.title}`,
         template: 'change-request-quoted',
         context: {
           title: changeRequest.title,

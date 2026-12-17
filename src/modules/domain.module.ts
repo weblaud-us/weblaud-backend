@@ -1,3 +1,4 @@
+import { WorkModule } from './work/work.module';
 import { Module } from '@nestjs/common';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
@@ -85,6 +86,7 @@ import { MonitoringModule } from './monitoring/monitoring.module';
     InvoiceSettingsModule,
     PaymentModule,
     FinanceModule,
+    WorkModule,
     AnalyticsModule,
     DashboardModule,
     FeatureModule,

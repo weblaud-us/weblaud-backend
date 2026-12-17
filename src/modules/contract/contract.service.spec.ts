@@ -4,6 +4,8 @@ import {
   GoneException,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
+import { PDFDocument } from 'pdf-lib';
+import { Writable } from 'node:stream';
 
 // Sibling services are stubbed before the real ones load — several
 // transitively import the User schema, which SchemaFactory can't build under
@@ -128,6 +130,28 @@ beforeEach(() => {
 });
 
 describe('create', () => {
+  it('keeps the local storage location so the signed copy can read the original', async () => {
+    const { service, deps } = makeService();
+    deps.uploadService.upload.mockResolvedValue({
+      location: '/uploads/msa.pdf',
+    });
+    const saved = await service.create(
+      { organization: ORG, title: 'MSA' },
+      { buffer: FILE } as Express.Multer.File,
+      USER,
+    );
+    expect(saved.documentUrl).toBe('/uploads/msa.pdf');
+  });
+  it('keeps the previous draft when its replacement has no storage location', async () => {
+    const { service, deps } = makeService(
+      makeDoc({ status: ContractStatus.DRAFT }),
+    );
+    deps.uploadService.upload.mockResolvedValue({});
+    await expect(
+      service.update(DOC_ID, {}, { buffer: FILE } as Express.Multer.File),
+    ).rejects.toThrow(BadRequestException);
+    expect(deps.uploadService.delete).not.toHaveBeenCalled();
+  });
   it('defaults to a contract so existing callers keep their meaning', async () => {
     const { service, model } = makeService();
     await service.create({ organization: ORG, title: 'MSA' }, undefined, USER);
@@ -553,5 +577,76 @@ describe('update', () => {
     await expect(service.update(DOC_ID, {})).rejects.toBeInstanceOf(
       BadRequestException,
     );
+  });
+});
+
+describe('WebLaud signature PDFs', () => {
+  const signer = {
+    name: 'M. García',
+    signerTitle: 'Director',
+    acceptedAt: new Date('2026-12-15T10:00:00Z'),
+    ip: '192.0.2.1',
+    userAgent: 'Example browser',
+    signatureImage: 'data:image/png;base64,broken',
+  };
+
+  it('appends a branded certificate while keeping the original intact', async () => {
+    const pdf = await PDFDocument.create();
+    pdf.addPage([400, 550]);
+    pdf.addPage([540, 750]);
+    const bytes = Buffer.from(await pdf.save());
+    const documentSha256 = createHash('sha256').update(bytes).digest('hex');
+    readStoredFile.mockResolvedValue(bytes);
+    const doc = makeDoc({
+      acceptance: signer,
+      countersignature: { ...signer, name: 'J. Rossi' },
+      documentSha256,
+      status: ContractStatus.ACCEPTED,
+    });
+    const { service } = makeService(doc);
+    const stream = new Writable();
+    const end = jest.spyOn(stream, 'end').mockReturnValue(stream);
+    await service.streamSignedCopy(DOC_ID, clientAdmin, stream);
+    const signed = await PDFDocument.load(end.mock.calls[0][0] as Buffer);
+    expect(signed.getTitle()).toContain('WebLaud');
+    expect(signed.getPageCount()).toBe(3);
+    expect(signed.getPage(0).getWidth()).toBe(400);
+    expect(signed.getPage(1).getWidth()).toBe(540);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(
+      documentSha256,
+    );
+    expect(doc.save).not.toHaveBeenCalled();
+  });
+
+  it('refuses to sign a changed file before writing any PDF data', async () => {
+    const { service } = makeService(makeDoc({ acceptance: signer }));
+    readStoredFile.mockResolvedValue(Buffer.from('changed'));
+    const stream = new Writable();
+    const end = jest.spyOn(stream, 'end');
+    await expect(
+      service.streamSignedCopy(DOC_ID, clientAdmin, stream),
+    ).rejects.toThrow(BadRequestException);
+    expect(end).not.toHaveBeenCalled();
+  });
+
+  it('renders a private acceptance certificate even with long fields', async () => {
+    const doc = makeDoc({
+      title: 'Long title '.repeat(30),
+      acceptance: {
+        ...signer,
+        userAgent: 'Long device descriptor '.repeat(200),
+      },
+    });
+    const { service, model } = makeService(doc);
+    model.findById.mockResolvedValueOnce(doc).mockReturnValueOnce({
+      populate: async () => ({ ...doc, organization: { name: 'Northwind' } }),
+    });
+    const stream = new Writable();
+    const end = jest.spyOn(stream, 'end').mockReturnValue(stream);
+    await service.streamAcceptanceCertificate(DOC_ID, clientAdmin, stream);
+    const result = await PDFDocument.load(end.mock.calls[0][0] as Buffer);
+    expect(result.getTitle()).toBe('Certificate of acceptance');
+    expect(result.getAuthor()).toBe('WebLaud LLC');
+    expect(result.getPageCount()).toBeGreaterThan(1);
   });
 });

@@ -41,6 +41,14 @@ export class Approval {
   @Prop({ type: MongooseSchema.Types.ObjectId })
   subjectId?: Types.ObjectId;
 
+  @Prop() fileVersion?: number;
+  @Prop() fileName?: string;
+  @Prop() dueDate?: Date;
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Approval' })
+  previousReview?: Types.ObjectId;
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Task', select: false })
+  revisionTask?: Types.ObjectId;
+
   @Prop({ required: true, trim: true })
   title: string;
 

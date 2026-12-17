@@ -49,6 +49,8 @@ export class ProjectFile {
   @Prop({ enum: FileVisibility, default: FileVisibility.INTERNAL })
   visibility: FileVisibility;
 
+  @Prop({ select: false }) reviewPinned?: boolean;
+
   @Prop({ default: 1 })
   version: number;
 

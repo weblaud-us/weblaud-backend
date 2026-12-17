@@ -69,7 +69,10 @@ import {
   Invoice,
   InvoiceSchema,
 } from '../src/modules/invoice/schemas/invoice.schema';
-import { Organization, OrganizationSchema } from '../src/modules/organization/schemas/organization.schema';
+import {
+  Organization,
+  OrganizationSchema,
+} from '../src/modules/organization/schemas/organization.schema';
 import {
   Notification,
   NotificationSchema,
@@ -98,7 +101,9 @@ import {
 
 // Registered under the same names as MongooseModule.forFeature (Class.name),
 // so mongoose resolves the same collections the app uses.
+import { workModels } from '../src/modules/work/models';
 const MODELS: Array<[string, Schema]> = [
+  ...workModels.map(({ name, schema }): [string, Schema] => [name, schema]),
   [Approval.name, ApprovalSchema],
   [AuditLog.name, AuditLogSchema],
   [ChangeRequest.name, ChangeRequestSchema],
@@ -131,7 +136,8 @@ async function main() {
   const dbName = process.env.DB_NAME || 'weblaud';
   const apply = process.argv.includes('--apply');
 
-  await mongoose.connect(uri, { dbName, autoIndex: false });
+  await mongoose.connect(uri, { dbName, autoIndex: false, autoCreate: false });
+  console.log('Target:', mongoose.connection.host, mongoose.connection.port);
   console.log(
     `Database: ${dbName}${apply ? '' : ' (dry run, pass --apply to build)'}`,
   );

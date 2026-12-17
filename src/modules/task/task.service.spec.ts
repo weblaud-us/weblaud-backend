@@ -113,6 +113,7 @@ describe('TaskService — completedAt (weekly digest)', () => {
           status: TaskStatus.DONE,
           order: 0,
           completedAt: { $ifNull: ['$completedAt', '$$NOW'] },
+          blocker: '$$REMOVE', blockerHistory: expect.objectContaining({ $cond: expect.any(Array) }),
         },
       },
     ]);

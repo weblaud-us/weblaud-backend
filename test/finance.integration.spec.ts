@@ -66,6 +66,7 @@ describe('Finance (local MongoDB)', () => {
 
     for (const [key, role, financeAccess] of [
       ['boss', 'admin', 'none'],
+      ['owner', 'admin', 'none'],
       ['editor', 'manager', 'edit'],
       ['viewer', 'manager', 'view'],
       ['staff', 'manager', 'none'],
@@ -77,6 +78,7 @@ describe('Finance (local MongoDB)', () => {
         email: `${key}@example.com`,
         role,
         financeAccess,
+        isPartner: ['editor', 'viewer', 'owner'].includes(key),
       });
       ids[key] = String(user._id);
     }
@@ -195,14 +197,14 @@ describe('Finance (local MongoDB)', () => {
     await as('editor')
       .post(`/entries/${entry._id}/delete`, { version: 1, reason: 'x' })
       .expect(500);
-    await as('boss')
-      .patch(`/access/${ids.staff}`, { access: 'view' })
+    await as('owner')
+      .patch(`/access/${ids.staff}`, { isPartner: true })
       .expect(500);
     expect(broken).toHaveBeenCalledTimes(4);
 
     expect(await entries.countDocuments()).toBe(count);
     expect(await entries.findById(entry._id).lean()).toEqual(before);
-    expect((await users.findById(ids.staff))?.financeAccess).toBe('none');
+    expect((await users.findById(ids.staff))?.isPartner).toBe(false);
   });
 
   it('lets only one of two saves from the same version through', async () => {
@@ -224,7 +226,7 @@ describe('Finance (local MongoDB)', () => {
     expect(await historyOf(entry._id)).toHaveLength(2);
   });
 
-  it('lets viewers read and nothing more, and everyone else neither', async () => {
+  it('allows partners and denies legacy grant holders', async () => {
     const entry = await add();
     const reads = [
       '/report',
@@ -255,44 +257,37 @@ describe('Finance (local MongoDB)', () => {
     for (const who of ['boss', 'staff', 'client']) {
       for (const path of reads) await as(who).get(path).expect(403);
     }
-    for (const who of ['viewer', 'boss', 'staff', 'client']) {
+    for (const who of ['boss', 'staff', 'client']) {
       for (const write of writes()) await write(who).expect(403);
     }
     expect(await audit.countDocuments()).toBe(rows);
   });
 
-  it('lets only admins give access, only to staff, and records it', async () => {
-    for (const who of ['editor', 'viewer', 'staff', 'client']) {
+  it('only partner admins can manage other eligible accounts', async () => {
+    for (const who of ['boss', 'editor', 'viewer', 'staff', 'client'])
       await as(who)
-        .patch(`/access/${ids.staff}`, { access: 'edit' })
+        .patch(`/access/${ids.staff}`, { isPartner: true })
         .expect(403);
-    }
-    await as('boss')
-      .patch(`/access/${ids.client}`, { access: 'view' })
+    await as('owner')
+      .patch(`/access/${ids.owner}`, { isPartner: false })
+      .expect(403);
+    await as('owner')
+      .patch(`/access/${ids.client}`, { isPartner: true })
       .expect(400);
-
-    await as('staff').get('/report').expect(403);
-    await as('boss')
-      .patch(`/access/${ids.staff}`, { access: 'view' })
-      .expect(200);
-    await as('staff').get('/report').expect(200);
-    await as('boss')
-      .patch(`/access/${ids.staff}`, { access: 'none' })
-      .expect(200);
-    await as('staff').get('/report').expect(403);
-
-    expect(await historyOf(ids.staff)).toEqual([
-      expect.objectContaining({
-        entity: 'access',
-        actorName: 'boss Test',
-        label: 'staff Test',
-        before: { access: 'none' },
-        after: { access: 'view' },
-      }),
-      expect.objectContaining({
-        before: { access: 'view' },
-        after: { access: 'none' },
-      }),
+    await as('owner')
+      .patch(`/access/${ids.staff}`, { isPartner: 'false' })
+      .expect(400);
+    for (const isPartner of [true, false]) {
+      await as('owner')
+        .patch(`/access/${ids.staff}`, { isPartner })
+        .expect(200);
+      await as('staff')
+        .get('/report')
+        .expect(isPartner ? 200 : 403);
+    }
+    expect((await historyOf(ids.staff)).map((row) => row.after)).toEqual([
+      { isPartner: true },
+      { isPartner: false },
     ]);
   });
 

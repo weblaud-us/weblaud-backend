@@ -115,9 +115,13 @@ export class User {
   @Prop({ type: String, enum: OrgRole })
   orgRole?: OrgRole;
 
-  // Who may open the company's finances — see FinanceAccessGuard. Only
-  // PATCH /finance/access/:userId writes it, so that every change is in the
-  // finance history; no user DTO accepts it.
+  @Prop({ default: false })
+  isPartner?: boolean;
+
+  @Prop({ default: false })
+  hasActivated?: boolean;
+
+  // Legacy data for the audited partner migration only.
   @Prop({ type: String, enum: FinanceAccess, default: FinanceAccess.NONE })
   financeAccess?: FinanceAccess;
 

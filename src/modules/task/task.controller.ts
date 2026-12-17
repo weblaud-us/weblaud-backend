@@ -14,6 +14,15 @@ export class TaskController {
     return this.service.reorder(dto, req.user);
   }
 
+  @Patch(':id/blocker')
+  blocker(
+    @Param('id') id: string,
+    @Body('reason') reason: unknown,
+    @Req() req,
+  ) {
+    return this.service.setBlocker(id, reason, req.user);
+  }
+
   @Patch(':id')
   update(@Param('id') id: string, @Body() dto: UpdateTaskDto, @Req() req) {
     return this.service.update(id, dto, req.user);

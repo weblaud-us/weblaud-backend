@@ -17,8 +17,19 @@ export enum TaskStatus {
  * key, since reorder always rewrites every affected row's order in one call
  * rather than trying to slot a single move in between two neighbors.
  */
+@Schema({ _id: false })
+export class TaskBlocker {
+  @Prop({ required: true }) reason: string;
+  @Prop({ required: true }) raisedBy: string;
+  @Prop({ required: true }) raisedAt: Date;
+  @Prop() resolvedBy?: string;
+  @Prop() resolvedAt?: Date;
+}
+const BlockerSchema = SchemaFactory.createForClass(TaskBlocker);
+
 @Schema({ timestamps: true })
 export class Task {
+  declare createdAt: Date;
   @Prop({
     type: MongooseSchema.Types.ObjectId,
     ref: 'ClientProject',
@@ -46,6 +57,13 @@ export class Task {
 
   @Prop()
   estimateHours?: number;
+
+  // Exclude internal notes by default, including in populated objects and digests.
+  @Prop({ type: BlockerSchema, select: false })
+  blocker?: TaskBlocker;
+
+  @Prop({ type: [BlockerSchema], select: false, default: undefined })
+  blockerHistory?: TaskBlocker[];
 
   @Prop({ default: 0 })
   order: number;

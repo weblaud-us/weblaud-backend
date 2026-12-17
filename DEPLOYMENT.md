@@ -1,5 +1,16 @@
 # Backend deployment
 
+## Portal and employee workspace upgrade
+
+**For the first upgrade from legacy Finance, complete the cutover below before restarting the API.** The new Finance guard immediately requires an active partner. Reloading first can lock out existing Finance users. The deployment script installs and restarts the checkout it finds. It does not fetch code, build database indexes or apply the roster.
+
+1. Record the current production revisions, back up the database and confirm recovery. Prepare the two reviewed revisions including new files. Keep secrets, private rosters and database dumps outside Git. Stage the new backend checkout with its production environment and run `pnpm install --frozen-lockfile`. Keep the current API serving from its existing checkout until the maintenance window.
+2. Confirm the MongoDB target and transaction support. Run `pnpm sync:indexes` and inspect the host, database and proposed indexes. Apply only to the confirmed target as described in **Finance rollout**. Recheck the dry run afterwards.
+3. During maintenance, stop old API writers, review the roster and run the paused bootstrap in **Finance rollout**. If the one-time cutover is already complete, preserve the existing roster and mode. A blind apply of the default mode would pause a working deployment.
+4. Start the matching backend, check `/api/v1/health` and confirm partner access and non-partner denial before releasing the dashboard. Pushing dashboard `main` triggers automatic deployment. Its deploy script resets the server checkout to `origin/main` and replaces manual tracked edits. Check the dashboard's `API_BASE_URL`, session secrets and pilot switches first. Keep `PORTAL_CLIENT_HOME` and `PORTAL_EMPLOYEE_HOME` off until their pilot groups are ready.
+5. Apply the targeted upload and download locations in `weblaud-dashboard/deploy/nginx.conf` before the general dashboard regex. On the API ingress, preserve existing headers and upstream routing. Set `client_max_body_size 5m` for `/api/v1/work/services/publish` and `11m` for `/api/v1/portal/projects/<id>/files` with the default 10 MB project limit. If `FILE_MAX_SIZE` differs, allow multipart overhead on both proxies. Keep authenticated downloads uncached. Run `nginx -t` before reloading. Verify an exact 4 MiB employment PDF and a project upload over 1 MiB through the public HTTPS routes, then compare the downloaded files and check for a single employment history entry. Verify sign-in, a client viewer, a client administrator, an employee and a designated administrator using test accounts. Check that employee project access is denied and only the designated reviewer sees private feedback.
+6. Use the reviewed `work` mode transition to open staff submissions. In paused mode staff history remains readable and new staff service submissions return 503. Home switches control landing pages only. Enable `payroll` separately after reconciliation. Keep the maintenance window open if access or balances differ. After cutover use compatible releases for recovery and preserve the new partner policy.
+
 ## Deploying
 
 ```bash
@@ -67,12 +78,12 @@ The dashboard nginx configuration disables raw request logging on guest payment 
 
 ## Finance rollout
 
-Finance (`/cpadmin/finance`, `/portal/finance`) writes each change and its history row in one MongoDB transaction, so it needs a replica set too (Atlas is one). Nobody has access until an admin gives it, admins included.
+Finance uses MongoDB transactions. This release requires the approved partner roster before the first production launch. Previous view and edit grants do not authorize Finance in the new API. Use a coordinated maintenance window to avoid a lockout during cutover.
 
-1. Deploy the backend, then run `pnpm sync:indexes` (dry run) and `pnpm sync:indexes --apply`.
-2. Deploy the dashboard.
-3. On People, choose **Edit** on each staff member and set **Finance access** (Can edit / Can view). Invite anyone without an account as Staff first. Every change shows in Finance → History.
-4. Stop editing the Google Sheet and download it as `.xlsx`. Keep the file out of git (`*.xlsx` is ignored).
+1. Back up the target and verify recovery. Run `pnpm sync:indexes` and review the target and missing indexes before `pnpm sync:indexes --apply`. The script uses `DB_NAME`, defaulting to `weblaud`, even with a database path in the URI.
+2. Prepare a private JSON array of active partner user ID strings, including a partner admin. With the old API stopped, run `pnpm work:bootstrap --roster <file> --mode paused` from the new backend. Verify the printed host, port, database, activation changes and partner IDs against the owner-approved list. Resolve ambiguous records before applying. Re-run the identical command with `--apply --confirm-database <database> --plan-digest <digest>`. This transaction sets partners, clears old grants and records changes in Finance History. Do not commit the roster.
+3. Start the new API and dashboard together. Confirm partner/admin access and non-partner denial before leaving maintenance. For subsequent changes use People. Run `pnpm work:bootstrap --mode work` without a roster, then apply the reviewed digest as above to enable employment, timesheets and calendar setup. Enter employment dates and first unpaid periods. Reconcile manual payouts. Use `--mode payroll` with the same review and apply process after reconciliation. A sole partner can pay other staff. A second active partner must process the first partner's own work and pay. `--mode paused` stops new work writes and payroll posting while preserving partner restrictions. Recover using compatible releases only. Reconcile active payments, month links and ledger entries before re-enabling writes.
+4. For a first-time Finance import only, stop editing the Google Sheet and download it as `.xlsx`. Keep the file out of git (`*.xlsx` is ignored).
 5. `pnpm import:finance "path/to/sheet.xlsx"` is a dry run against the database in `.env` and prints the database it uses. It compares 63 totals with the sheet's own and lists anything to fix. When it says the sheet is ready, run it again with `--apply`. It refuses to write if Finance already has entries.
 6. Compare Finance → Overview with the sheet, then make the sheet view-only.
 

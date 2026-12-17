@@ -39,6 +39,8 @@
     "audit:invoices": "ts-node -r tsconfig-paths/register scripts/audit-invoices.ts",
     "import:finance": "ts-node -r tsconfig-paths/register scripts/import-finance.ts",
     "import:finance:local": "node scripts/local.js ts-node -r tsconfig-paths/register scripts/import-finance.ts",
+    "work:bootstrap": "ts-node -r tsconfig-paths/register scripts/work-bootstrap.ts",
+    "work:bootstrap:local": "node scripts/local.js ts-node -r tsconfig-paths/register scripts/work-bootstrap.ts",
     "sync:indexes:local": "node scripts/local.js ts-node -r tsconfig-paths/register scripts/sync-indexes.ts",
     "seed:case-studies": "ts-node -r tsconfig-paths/register scripts/seed-case-studies.ts",
     "publish:client-showcase": "ts-node -r tsconfig-paths/register scripts/publish-client-showcase.ts",

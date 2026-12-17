@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -19,6 +21,32 @@ import { Role } from 'src/common/enum/user.role.enum';
 import { portalProjectLink } from 'src/common/utils/portal-links.util';
 
 const ASSIGNEE_PICK = 'firstName lastName avatar title role';
+
+// The history append and removal are one database operation, also on drag to Done.
+export function clearBlocker(userId: string) {
+  return {
+    blockerHistory: {
+      $cond: [
+        { $ifNull: ['$blocker', false] },
+        {
+          $concatArrays: [
+            { $ifNull: ['$blockerHistory', []] },
+            [
+              {
+                $mergeObjects: [
+                  '$blocker',
+                  { resolvedAt: '$$NOW', resolvedBy: userId },
+                ],
+              },
+            ],
+          ],
+        },
+        '$blockerHistory',
+      ],
+    },
+    blocker: '$$REMOVE',
+  };
+}
 
 @Injectable()
 export class TaskService {
@@ -94,8 +122,9 @@ export class TaskService {
     // comment on Task.clientVisible.
     if (actor.role === Role.USER) query.clientVisible = true;
 
-    return this.model
-      .find(query)
+    const tasks = this.model.find(query);
+    if (actor.role !== Role.USER) tasks.select('+blocker +blockerHistory');
+    return tasks
       .sort({ status: 1, order: 1 })
       .populate('assignee', ASSIGNEE_PICK)
       .populate('feature', 'title')
@@ -118,6 +147,41 @@ export class TaskService {
     return task;
   }
 
+  async setBlocker(id: string, reason: unknown, actor: ProjectAccessActor) {
+    if (
+      reason !== null &&
+      (typeof reason !== 'string' ||
+        !reason.trim() ||
+        reason.trim().length > 500)
+    )
+      throw new BadRequestException('Give a reason of up to 500 characters.');
+    const task = await this.findAccessible(id, actor);
+    const by = String(actor._id);
+    const result =
+      reason === null
+        ? await this.model.updateOne(
+            { _id: task._id, blocker: { $ne: null } },
+            [{ $set: clearBlocker(by) }],
+          )
+        : await this.model.updateOne(
+            { _id: task._id, status: { $ne: TaskStatus.DONE }, blocker: null },
+            {
+              $set: {
+                blocker: {
+                  reason: String(reason).trim(),
+                  raisedBy: by,
+                  raisedAt: new Date(),
+                },
+              },
+            },
+          );
+    if (!result.matchedCount)
+      throw new ConflictException(
+        'The task has changed. Refresh and try again.',
+      );
+    return { ok: true };
+  }
+
   async update(
     id: string,
     dto: UpdateTaskDto,
@@ -137,6 +201,12 @@ export class TaskService {
       task.completedAt = undefined;
     }
     await task.save();
+    if (task.status === TaskStatus.DONE) {
+      await this.model.updateOne(
+        { _id: task._id, status: TaskStatus.DONE, blocker: { $ne: null } },
+        [{ $set: clearBlocker(String(actor._id)) }],
+      );
+    }
 
     if (dto.assignee && dto.assignee !== previousAssignee) {
       await this.notifications.notify({
@@ -202,6 +272,7 @@ export class TaskService {
                   status: p.status,
                   order: p.order,
                   completedAt: { $ifNull: ['$completedAt', '$$NOW'] },
+                  ...clearBlocker(String(actor._id)),
                 },
               },
             ])

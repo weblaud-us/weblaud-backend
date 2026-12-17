@@ -51,6 +51,7 @@ type EntryFields = Pick<
   | 'category'
   | 'person'
   | 'note'
+  | 'source'
 >;
 
 type NamedPerson = { _id: Types.ObjectId; name: string };
@@ -94,6 +95,7 @@ export function entrySnapshot(entry: EntryFields, personName: string | null) {
     category: entry.category ?? null,
     person: personName,
     note: entry.note ?? '',
+    ...(entry.source ? { source: entry.source } : {}),
   };
 }
 
@@ -259,25 +261,80 @@ export class FinanceService {
   }
 
   createEntry(dto: FinanceEntryDto, actor: FinanceActor) {
+    return this.history.save(actor, (session) =>
+      this.addEntryIn(dto, actor, session),
+    );
+  }
+  async addEntryIn(
+    dto: FinanceEntryDto,
+    actor: FinanceActor,
+    session: ClientSession,
+    source?: FinanceEntry['source'],
+  ) {
     const by = { user: actor.id, name: actor.name };
-    return this.history.save(actor, async (session) => {
-      const { fields, personName } = await this.checkEntry(dto, session);
-      const [entry] = await this.entries.create(
-        [{ ...fields, createdBy: by, updatedBy: by }],
-        { session },
-      );
-      return {
-        saved: entry,
-        row: {
-          action: FinanceAction.CREATED,
-          entity: FinanceSubject.ENTRY,
-          entityId: entry._id,
-          label: entry.description,
-          before: null,
-          after: entrySnapshot(entry, personName),
+    const { fields, personName } = await this.checkEntry(dto, session);
+    const [entry] = await this.entries.create(
+      [
+        {
+          ...fields,
+          ...(source ? { source } : {}),
+          createdBy: by,
+          updatedBy: by,
         },
-      };
-    });
+      ],
+      { session },
+    );
+    return {
+      saved: entry,
+      row: {
+        action: FinanceAction.CREATED,
+        entity: FinanceSubject.ENTRY,
+        entityId: entry._id,
+        label: entry.description,
+        before: null,
+        after: entrySnapshot(entry, personName),
+      },
+    };
+  }
+
+  async voidPayrollEntryIn(
+    id: string,
+    paymentId: string,
+    reason: string,
+    actor: FinanceActor,
+    session: ClientSession,
+  ) {
+    const entry = await this.entries.findById(id).session(session);
+    if (
+      !entry ||
+      entry.type !== FinanceEntryType.PAYOUT ||
+      entry.source?.kind !== 'payroll' ||
+      String(entry.source.payment) !== paymentId ||
+      entry.deletedAt
+    )
+      throw this.changedMeanwhile();
+    const saved = await this.applyChange(
+      entry,
+      {
+        deletedAt: new Date(),
+        deletedBy: { user: actor.id, name: actor.name },
+        deleteReason: reason,
+      },
+      actor,
+      session,
+    );
+    return {
+      saved,
+      row: {
+        action: FinanceAction.DELETED,
+        entity: FinanceSubject.ENTRY,
+        entityId: saved._id,
+        label: saved.description,
+        before: entrySnapshot(saved, await this.personName(saved, session)),
+        after: null,
+        reason,
+      },
+    };
   }
 
   updateEntry(id: string, dto: UpdateFinanceEntryDto, actor: FinanceActor) {
@@ -380,6 +437,10 @@ export class FinanceService {
   ) {
     const entry = await this.entries.findById(id).session(session);
     if (!entry) throw new NotFoundException('Entry not found');
+    if (entry.source)
+      throw new ConflictException(
+        'Recorded by Payroll. Undo this payment in Payroll.',
+      );
     if (entry.version !== version) throw this.changedMeanwhile();
     return entry;
   }

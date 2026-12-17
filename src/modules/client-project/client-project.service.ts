@@ -1,9 +1,14 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import {
   ClientProject,
   ClientProjectDocument,
+  ClientProjectStatus,
 } from './schemas/client-project.schema';
 import { CreateClientProjectDto } from './dto/create-client-project.dto';
 import { UpdateClientProjectDto } from './dto/update-client-project.dto';
@@ -34,8 +39,40 @@ export class ClientProjectService {
   //     AGENCY SIDE (admin/manager CRUD)
   // ================================
 
-  async create(dto: CreateClientProjectDto, userId: string) {
-    const project = await this.model.create({ ...dto, createdBy: userId });
+  private async validateAssignments(dto: {
+    projectManager?: string;
+    team?: string[];
+  }) {
+    const ids = [...(dto.team ?? [])];
+    if (dto.projectManager) ids.push(dto.projectManager);
+    if (!ids.length) return;
+    const staff = new Set(
+      (await this.users.findStaff()).map((user) => String(user._id)),
+    );
+    if (ids.some((id) => !staff.has(id.toLowerCase()))) {
+      throw new BadRequestException(
+        'Only active managers and admins can be assigned to projects.',
+      );
+    }
+  }
+
+  async create(
+    dto: CreateClientProjectDto,
+    userId: string,
+    reservedId?: Types.ObjectId,
+  ) {
+    if (dto.status && dto.status !== ClientProjectStatus.PLANNING) {
+      throw new BadRequestException(
+        'New projects begin in planning. Confirm kickoff before delivery.',
+      );
+    }
+    await this.validateAssignments(dto);
+    const project = await this.model.create({
+      ...dto,
+      ...(reservedId ? { _id: reservedId } : {}),
+      createdBy: userId,
+      kickoff: { revision: 0, marks: {} },
+    });
 
     await this.notifications.notify({
       user: project.projectManager,
@@ -67,16 +104,48 @@ export class ClientProjectService {
   async findOne(id: string) {
     const project = await this.model
       .findById(id)
+      .select('+kickoff')
       .populate('organization')
       .populate('projectManager', STAFF_PICK)
       .populate('team', STAFF_PICK);
     if (!project) throw new NotFoundException('Project not found');
-    return project;
+    const { kickoff, ...details } = project.toObject();
+    return {
+      ...details,
+      onboarding: kickoff ? (kickoff.activatedAt ? 'active' : 'pending') : null,
+    };
+  }
+
+  private async checkHandover(id: string, status?: string) {
+    if (status !== 'completed') return;
+    const pending = await this.model.db
+      .db!.collection('projecthandovers')
+      .findOne(
+        { _id: new Types.ObjectId(id), signoff: { $exists: false } },
+        { projection: { _id: 1 } },
+      );
+    if (pending)
+      throw new BadRequestException(
+        'The client must acknowledge the published handover or an administrator must record an exception.',
+      );
   }
 
   async update(id: string, dto: UpdateClientProjectDto, actorId: string) {
-    const before = await this.model.findById(id).select('projectManager team');
+    await this.validateAssignments(dto);
+    const before = await this.model
+      .findById(id)
+      .select('projectManager team organization +kickoff');
     if (!before) throw new NotFoundException('Project not found');
+    if (
+      before.kickoff &&
+      dto.organization &&
+      dto.organization !== String(before.organization)
+    )
+      throw new BadRequestException(
+        'An onboarded project cannot be transferred to another client.',
+      );
+    this.checkActivation(before.kickoff, dto.status);
+    await this.checkHandover(id, dto.status);
 
     // dto.budget only ever carries {amount, currency} (see BudgetInput) —
     // never `spent`, which is a denormalized running total this method has
@@ -164,6 +233,21 @@ export class ClientProjectService {
    * populate split as findOneForPortalUser, and the same newly-added-team
    * notification logic as the admin-side update() above.
    */
+  private checkActivation(
+    kickoff: ClientProject['kickoff'],
+    status?: ClientProjectStatus,
+  ) {
+    if (
+      kickoff &&
+      !kickoff.activatedAt &&
+      (status === ClientProjectStatus.ACTIVE ||
+        status === ClientProjectStatus.COMPLETED)
+    )
+      throw new BadRequestException(
+        'An admin must confirm kickoff from Onboarding before delivery.',
+      );
+  }
+
   async updateForPortalUser(
     id: string,
     dto: PortalUpdateProjectDto,
@@ -172,6 +256,12 @@ export class ClientProjectService {
     const subject = await this.findAccessSubject(id);
     assertProjectAccess(subject, actor);
     assertProjectManager(subject, actor);
+    if (dto.status) {
+      const project = await this.model.findById(id).select('+kickoff');
+      this.checkActivation(project?.kickoff, dto.status);
+      await this.checkHandover(id, dto.status);
+    }
+    await this.validateAssignments(dto);
 
     if (dto.team) {
       const existingTeam = new Set(subject.team.map((t) => t.toString()));
@@ -208,6 +298,12 @@ export class ClientProjectService {
   async getClientUserIds(organizationId: string): Promise<string[]> {
     const clients = await this.users.findByOrganization(organizationId);
     return clients.map((c) => c._id.toString());
+  }
+
+  /** Only active client administrators can act on approval and quote prompts. */
+  async getClientAdminIds(organizationId: string): Promise<string[]> {
+    const admins = await this.users.findClientAdmins(organizationId);
+    return admins.map((user) => user._id.toString());
   }
 
   /** Used by ChangeRequestService to keep a change request's currency pinned to its project's budget currency — see ChangeRequestService.resolveCurrency. */
@@ -256,7 +352,11 @@ export class ClientProjectService {
    * InvoiceService each time a payment settles (in full or in part), never
    * from a user-facing action directly.
    */
-  async increaseBudgetSpent(id: string, amount: number, session?: import('mongoose').ClientSession): Promise<void> {
+  async increaseBudgetSpent(
+    id: string,
+    amount: number,
+    session?: import('mongoose').ClientSession,
+  ): Promise<void> {
     await this.adjustBudgetSpent(id, amount, session);
   }
 
@@ -270,13 +370,18 @@ export class ClientProjectService {
    * surgery. See the audit's finding on budget.spent for the reconciliation
    * script this pairs with.
    */
-  async adjustBudgetSpent(id: string, delta: number, session?: import('mongoose').ClientSession): Promise<void> {
+  async adjustBudgetSpent(
+    id: string,
+    delta: number,
+    session?: import('mongoose').ClientSession,
+  ): Promise<void> {
     const result = await this.model.updateOne(
       { _id: id },
       { $inc: { 'budget.spent': delta } },
       { session },
     );
-    if (session && !result.matchedCount) throw new NotFoundException('Project not found');
+    if (session && !result.matchedCount)
+      throw new NotFoundException('Project not found');
   }
 
   /**
@@ -287,6 +392,7 @@ export class ClientProjectService {
    * with the org's/staff's own project count, not the whole collection.
    */
   async findForPortalUser(user: ProjectAccessActor) {
+    if (![Role.ADMIN, Role.MANAGER, Role.USER].includes(user.role)) return [];
     const query =
       user.role === Role.ADMIN
         ? {}
@@ -313,6 +419,7 @@ export class ClientProjectService {
     user: ProjectAccessActor,
   ): Promise<Types.ObjectId[] | undefined> {
     if (user.role === Role.ADMIN) return undefined;
+    if (user.role !== Role.MANAGER && user.role !== Role.USER) return [];
     const query =
       user.role === Role.USER
         ? { organization: user.organization }
@@ -336,12 +443,17 @@ export class ClientProjectService {
 
     const project = await this.model
       .findById(id)
+      .select('+kickoff')
       .populate('organization')
       .populate('projectManager', STAFF_PICK)
       .populate('team', STAFF_PICK);
 
     if (!project) throw new NotFoundException('Project not found');
-    return project;
+    const { kickoff, ...details } = project.toObject();
+    return {
+      ...details,
+      onboarding: kickoff ? (kickoff.activatedAt ? 'active' : 'pending') : null,
+    };
   }
 
   /**

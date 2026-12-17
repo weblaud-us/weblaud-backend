@@ -1,5 +1,4 @@
 import { ForbiddenException } from '@nestjs/common';
-import { jest } from '@jest/globals';
 
 jest.mock('src/modules/client-project/client-project.service', () => ({
   ClientProjectService: class ClientProjectService {},
@@ -43,7 +42,7 @@ describe('ProjectActivityService', () => {
       { _id: 'u1', title: 'Week 3', publishedAt: day(10) },
     ]);
     files = modelReturning([
-      { _id: 'f1', name: 'logo.png', createdAt: day(12) },
+      { _id: 'f1', name: 'logo.png', version: 3, createdAt: day(12) },
     ]);
     approvals = modelReturning([
       { _id: 'a1', title: 'Homepage', status: 'approved', decidedAt: day(11) },
@@ -105,7 +104,7 @@ describe('ProjectActivityService', () => {
       title: 'Invoice INV-7 paid',
       link: '/portal/projects/' + PROJECT + '/billing/invoices',
     });
-    expect(items[1].title).toBe('File shared: logo.png');
+    expect(items[1].title).toBe('File shared: logo.png · v3');
     expect(items[4].title).toBe('Changes requested: Pricing');
   });
 
@@ -133,13 +132,11 @@ describe('ProjectActivityService', () => {
       modelReturning([]) as any,
       modelReturning([]) as any,
       {
-        findAccessSubject: jest
-          .fn()
-          .mockResolvedValue({
-            organization: ORG,
-            projectManager: PM,
-            team: [],
-          }),
+        findAccessSubject: jest.fn().mockResolvedValue({
+          organization: ORG,
+          projectManager: PM,
+          team: [],
+        }),
       } as any,
     );
     const items = await service.recent(PROJECT, {

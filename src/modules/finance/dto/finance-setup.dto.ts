@@ -10,7 +10,6 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { FinanceAccess } from 'src/common/enum/finance-access.enum';
 import { FinancePersonKind } from '../finance.constants';
 
 const tidy = ({ value }: { value: unknown }) =>
@@ -51,6 +50,7 @@ export class UpdateFinanceSettingsDto {
 }
 
 export class SetFinanceAccessDto {
-  @IsEnum(FinanceAccess, { message: 'Choose None, Can view or Can edit.' })
-  access: FinanceAccess;
+  @Transform(({ obj }) => obj.isPartner)
+  @IsBoolean()
+  isPartner: boolean;
 }

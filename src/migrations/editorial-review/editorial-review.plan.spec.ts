@@ -6,14 +6,11 @@ import {
   applyPlanInMemory, getPath, type ContentState,
 } from '../publication-review/publication-review.plan';
 
-const snapshot = resolve(__dirname, '../../../../weblaud-site/content/live-review/2026-10-25-publication/cms');
+// Archived public CMS responses from weblaud-site 46c8a1b, October 25.
+// Keep this independent of the migration edits and of sibling checkouts in CI.
+const snapshot = resolve(__dirname, '../../../test/fixtures/editorial-publication-2026-10-25.json');
 function state(): ContentState {
-  const load = (name: string) => JSON.parse(readFileSync(resolve(snapshot, name + '.json'), 'utf8')).data;
-  return {
-    projects: load('projects'), services: load('services'), about: load('about'),
-    faqs: load('faqs'), insights: load('insights'), testimonials: load('testimonials'),
-    calculatorConfig: load('calculator-config'),
-  };
+  return JSON.parse(readFileSync(snapshot, 'utf8'));
 }
 
 describe('editorial review migration', () => {
