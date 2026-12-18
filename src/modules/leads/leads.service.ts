@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, PipelineStage } from 'mongoose';
+import { Model } from 'mongoose';
 import { Contact, ContactDocument } from '../contact/schemas/contact.schema';
 import {
   Estimate,
@@ -47,83 +47,82 @@ export class LeadsService {
     const since = new Date(now.getTime() - SOURCE_WINDOW_DAYS * 86_400_000);
     const contactMatch = { status: { $ne: 'spam' } };
 
-    const groupBy = (
-      field: string,
-      fallback: string,
-      extraMatch: object = {},
-    ): PipelineStage[] => [
-      { $match: extraMatch },
-      {
-        $group: {
-          _id: { $ifNull: [`$${field}`, fallback] },
-          count: { $sum: 1 },
-        },
-      },
-    ];
     const recent = { createdAt: { $gte: since } };
-    const withUtm = {
-      ...recent,
-      'attribution.utmSource': { $exists: true, $nin: [null, ''] },
-    };
+    const groupBy = (field: string, fallback = 'unknown') => ({
+      $group: {
+        _id: { $ifNull: [`$${field}`, fallback] },
+        count: { $sum: 1 },
+      },
+    });
 
-    // One query per (rollup × source); the collections stay small, and
-    // keeping them separate leaves each source's own filter in one place.
-    // Audits only count once claimed — an anonymous run isn't a lead.
-    const all = <T>(run: (model: Model<any>, match: object) => Promise<T>) =>
-      Promise.all([
-        run(this.contactModel, contactMatch),
-        run(this.estimateModel, {}),
-        run(this.auditModel, { email: { $exists: true } }),
-      ]);
+    // Each source supplies four dashboard metrics in a single round trip.
+    // Apply eligibility before the facet so every metric excludes the same rows.
+    const rollup = (model: Model<any>, match: Record<string, unknown>) =>
+      model
+        .aggregate<{
+          stages: Counted[];
+          heard: Counted[];
+          utm: Counted[];
+          due: { count: number }[];
+        }>([
+          { $match: match },
+          {
+            $facet: {
+              stages: [groupBy('stage', 'new')],
+              heard: [{ $match: recent }, groupBy('heardAbout')],
+              utm: [
+                {
+                  $match: {
+                    ...recent,
+                    'attribution.utmSource': {
+                      $exists: true,
+                      $nin: [null, ''],
+                    },
+                  },
+                },
+                groupBy('attribution.utmSource'),
+              ],
+              due: [{ $match: followUpDueFilter(now) }, { $count: 'count' }],
+            },
+          },
+        ])
+        .exec();
 
-    const [stageRows, heardRows, utmRows, dueCounts, auditsRunUnclaimed] =
-      await Promise.all([
-        all((m, match) =>
-          m.aggregate<Counted>(groupBy('stage', 'new', match)).exec(),
-        ),
-        all((m, match) =>
-          m
-            .aggregate<Counted>(
-              groupBy('heardAbout', 'unknown', { ...match, ...recent }),
-            )
-            .exec(),
-        ),
-        all((m, match) =>
-          m
-            .aggregate<Counted>(
-              groupBy('attribution.utmSource', 'unknown', {
-                ...match,
-                ...withUtm,
-              }),
-            )
-            .exec(),
-        ),
-        all((m, match) =>
-          m.countDocuments({ ...match, ...followUpDueFilter(now) }).exec(),
-        ),
+    const [contacts, estimates, audits, auditsRunUnclaimed] = await Promise.all(
+      [
+        rollup(this.contactModel, contactMatch),
+        rollup(this.estimateModel, {}),
+        rollup(this.auditModel, { email: { $exists: true } }),
         this.auditModel
           .countDocuments({ ...recent, email: { $exists: false } })
           .exec(),
-      ]);
+      ],
+    );
+    const sources = [...contacts, ...estimates, ...audits];
 
     const stages = Object.fromEntries(LEAD_STAGES.map((s) => [s, 0])) as Record<
       LeadStage,
       number
     >;
-    for (const row of stageRows.flat()) {
+    for (const row of sources.flatMap((source) => source.stages)) {
       const stage = (row._id ?? 'new') as LeadStage;
       if (stage in stages) stages[stage] += row.count;
     }
 
-    const heardAbout = sumById(heardRows.flat());
-    const utmSources = Object.entries(sumById(utmRows.flat()))
+    const heardAbout = sumById(sources.flatMap((source) => source.heard));
+    const utmSources = Object.entries(
+      sumById(sources.flatMap((source) => source.utm)),
+    )
       .map(([source, count]) => ({ source, count }))
       .sort((a, b) => b.count - a.count)
       .slice(0, TOP_UTM_SOURCES);
 
     return {
       stages,
-      followUpsDue: dueCounts.reduce((a, b) => a + b, 0),
+      followUpsDue: sources.reduce(
+        (sum, row) => sum + (row.due[0]?.count ?? 0),
+        0,
+      ),
       sources: {
         windowDays: SOURCE_WINDOW_DAYS,
         total: Object.values(heardAbout).reduce((a, b) => a + b, 0),

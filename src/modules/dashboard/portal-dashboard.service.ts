@@ -346,9 +346,10 @@ export class PortalDashboardService {
     // Only the statuses buildSummary shows are fetched — the full history
     // of signed contracts, decided approvals and paid invoices never was
     // needed, and this runs on every portal page.
-    const [contracts, approvals, invoices, changeRequests, mentions] =
+    const [contracts, approvals, invoices, changeRequests, mentions, staffRows] =
       await Promise.all([
         this.contracts.findForPortalUser(actor, undefined, {
+          attentionOnly: true,
           statuses: [ContractStatus.SENT],
           visibleProjectIds,
         }),
@@ -357,6 +358,7 @@ export class PortalDashboardService {
           visibleProjectIds,
         }),
         this.invoices.findForPortalUser(actor, {
+          attentionOnly: true,
           statuses: [
             InvoiceStatus.SENT,
             InvoiceStatus.PARTIALLY_PAID,
@@ -372,15 +374,18 @@ export class PortalDashboardService {
           visibleProjectIds,
         ),
         this.mentionsFor(actor),
+        staff
+          ? Promise.all([
+              this.updateRequests.findOpenForProjects(managed),
+              this.projectUpdates.reviewQueue(actor, { managedProjectIds: managed }),
+            ])
+          : null,
       ]);
 
     let staffSources: AttentionSources['staff'] = null;
     let scopedChangeRequests = changeRequests;
-    if (staff) {
-      const [updateRequests, pendingUpdates] = await Promise.all([
-        this.updateRequests.findOpenForProjects(managed),
-        this.projectUpdates.reviewQueue(actor, { managedProjectIds: managed }),
-      ]);
+    if (staffRows) {
+      const [updateRequests, pendingUpdates] = staffRows;
       staffSources = { updateRequests, pendingUpdates };
       // Pricing a request is the PM's job — a team member doesn't see it.
       scopedChangeRequests = changeRequests.filter(
@@ -415,26 +420,27 @@ export class PortalDashboardService {
     assertProjectAccess(subject, actor);
 
     const pm = this.isStaff(actor) && isProjectManager(subject, actor);
-    const [contracts, approvals, invoices, changeRequests, allMentions] =
+    const [contracts, approvals, invoices, changeRequests, allMentions, staffRows] =
       await Promise.all([
         this.contracts.findForProject(projectId, actor),
         this.approvals.findForProject(projectId, actor),
         this.invoices.findForProject(projectId, actor),
         this.changeRequests.findForProject(projectId, actor),
         this.mentionsFor(actor),
+        pm
+          ? Promise.all([
+              this.updateRequests.findForProject(projectId, actor),
+              this.projectUpdates.reviewQueue(actor, { projectId }),
+            ])
+          : null,
       ]);
     const mentions = allMentions.filter(
       (n) => projectIdFromLink(n.link) === projectId,
     );
 
     let staffSources: AttentionSources['staff'] = null;
-    if (pm) {
-      const [updateRequests, queue] = await Promise.all([
-        this.updateRequests.findForProject(projectId, actor),
-        // Narrowed to this project in the query: it used to load every
-        // pending update across all of the PM's projects and filter here.
-        this.projectUpdates.reviewQueue(actor, { projectId }),
-      ]);
+    if (staffRows) {
+      const [updateRequests, queue] = staffRows;
       staffSources = { updateRequests, pendingUpdates: queue };
     }
 

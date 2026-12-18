@@ -60,12 +60,15 @@ export class PayrollService {
   async mine(id: string) {
     const today = todayIn(),
       m = today.slice(0, 7);
-    const row = (await this.store.period(m, id)).rows[0];
-    const payments = await this.store
-      .model('PayrollPayment')
-      .find({ user: id, status: 'paid' })
-      .sort({ month: -1 })
-      .lean();
+    const [period, payments] = await Promise.all([
+      this.store.period(m, id),
+      this.store
+        .model('PayrollPayment')
+        .find({ user: id, status: 'paid' })
+        .sort({ month: -1 })
+        .lean(),
+    ]);
+    const row = period.rows[0];
     return {
       employmentType: row?.employmentType ?? null,
       salary: row?.snapshot.salary ?? null,
@@ -82,19 +85,18 @@ export class PayrollService {
     return { payslip: slip(p) };
   }
   async list(id: string, m: string) {
-    const { rows: members, calendar, ctrl } = await this.store.period(m);
-    const people = await this.people
-      .find()
-      .select('name kind active')
-      .sort({ name: 1 })
-      .lean();
-    const rate = await this.rates.findById(FINANCE_SETTINGS_ID).lean();
-    const prior = await this.store
-      .model('PayrollPayment')
-      .find({ status: 'paid', month: { $lt: m } })
-      .select('user financePerson')
-      .sort({ month: -1 })
-      .lean();
+    const [{ rows: members, calendar, ctrl }, people, rate, prior] =
+      await Promise.all([
+        this.store.period(m),
+        this.people.find().select('name kind active').sort({ name: 1 }).lean(),
+        this.rates.findById(FINANCE_SETTINGS_ID).lean(),
+        this.store
+          .model('PayrollPayment')
+          .find({ status: 'paid', month: { $lt: m } })
+          .select('user financePerson')
+          .sort({ month: -1 })
+          .lean(),
+      ]);
     const totals = {
       due: 0,
       paid: 0,

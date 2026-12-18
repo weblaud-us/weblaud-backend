@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model } from 'mongoose';
 import { Task, TaskDocument, TaskStatus } from './schemas/task.schema';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
@@ -100,17 +100,7 @@ export class TaskService {
       completedAt: status === TaskStatus.DONE ? new Date() : undefined,
     });
 
-    if (dto.assignee) {
-      await this.notifications.notify({
-        user: dto.assignee,
-        type: 'task_assigned',
-        title: `You were assigned: ${task.title}`,
-        link: portalProjectLink(projectId, 'tasks'),
-      });
-    }
-
-    await this.recomputeProgress(projectId);
-    return this.findOne((task._id as Types.ObjectId).toString());
+    return this.afterSave(task, true, dto.assignee);
   }
 
   async findForProject(projectId: string, actor: ProjectAccessActor) {
@@ -131,12 +121,29 @@ export class TaskService {
       .lean();
   }
 
-  private async findOne(id: string) {
-    const task = await this.model
-      .findById(id)
-      .populate('assignee', ASSIGNEE_PICK)
-      .populate('feature', 'title');
-    if (!task) throw new NotFoundException('Task not found');
+  private async afterSave(
+    task: TaskDocument,
+    progressChanged: boolean,
+    newAssignee?: string | null,
+  ) {
+    const projectId = task.project.toString();
+    // The write already returned the task. Resolve only its references, and
+    // finish all independent work before acknowledging the save.
+    await Promise.all([
+      task.populate([
+        { path: 'assignee', select: ASSIGNEE_PICK },
+        { path: 'feature', select: 'title' },
+      ]),
+      progressChanged ? this.recomputeProgress(projectId) : undefined,
+      newAssignee
+        ? this.notifications.notify({
+            user: newAssignee,
+            type: 'task_assigned',
+            title: `You were assigned: ${task.title}`,
+            link: portalProjectLink(projectId, 'tasks'),
+          })
+        : undefined,
+    ]);
     return task;
   }
 
@@ -190,6 +197,7 @@ export class TaskService {
     const task = await this.findAccessible(id, actor);
     const previousAssignee = task.assignee?.toString();
     const previousStatus = task.status;
+    const previousEstimate = task.estimateHours;
 
     Object.assign(task, dto);
     // completedAt marks when the task *entered* done — the weekly digest's
@@ -201,24 +209,24 @@ export class TaskService {
       task.completedAt = undefined;
     }
     await task.save();
-    if (task.status === TaskStatus.DONE) {
-      await this.model.updateOne(
-        { _id: task._id, status: TaskStatus.DONE, blocker: { $ne: null } },
-        [{ $set: clearBlocker(String(actor._id)) }],
-      );
-    }
+    const resolved =
+      task.status === TaskStatus.DONE
+        ? await this.model.findOneAndUpdate(
+            { _id: task._id, status: TaskStatus.DONE, blocker: { $ne: null } },
+            [{ $set: clearBlocker(String(actor._id)) }],
+            { new: true },
+          )
+        : null;
 
-    if (dto.assignee && dto.assignee !== previousAssignee) {
-      await this.notifications.notify({
-        user: dto.assignee,
-        type: 'task_assigned',
-        title: `You were assigned: ${task.title}`,
-        link: portalProjectLink(task.project, 'tasks'),
-      });
-    }
-
-    await this.recomputeProgress(task.project.toString());
-    return this.findOne(id);
+    const progressChanged =
+      previousEstimate !== task.estimateHours ||
+      (previousStatus === TaskStatus.DONE) !==
+        (task.status === TaskStatus.DONE);
+    return this.afterSave(
+      resolved ?? task,
+      progressChanged,
+      dto.assignee !== previousAssignee ? dto.assignee : undefined,
+    );
   }
 
   async remove(id: string, actor: ProjectAccessActor & { role: Role }) {
@@ -263,27 +271,28 @@ export class TaskService {
     // A drag into Done stamps completedAt unless the task was already done
     // (a reorder within the column keeps the original time); a drag out of
     // Done clears it. Same rule as update().
-    await Promise.all(
-      dto.positions.map((p) =>
-        p.status === TaskStatus.DONE
-          ? this.model.updateOne({ _id: p.id }, [
-              {
-                $set: {
-                  status: p.status,
-                  order: p.order,
-                  completedAt: { $ifNull: ['$completedAt', '$$NOW'] },
-                  ...clearBlocker(String(actor._id)),
+    await this.model.bulkWrite(
+      dto.positions.map((p) => ({
+        updateOne: {
+          filter: { _id: p.id, project: projectId },
+          update:
+            p.status === TaskStatus.DONE
+              ? [
+                  {
+                    $set: {
+                      status: p.status,
+                      order: p.order,
+                      completedAt: { $ifNull: ['$completedAt', '$$NOW'] },
+                      ...clearBlocker(String(actor._id)),
+                    },
+                  },
+                ]
+              : {
+                  $set: { status: p.status, order: p.order },
+                  $unset: { completedAt: 1 },
                 },
-              },
-            ])
-          : this.model.updateOne(
-              { _id: p.id },
-              {
-                $set: { status: p.status, order: p.order },
-                $unset: { completedAt: 1 },
-              },
-            ),
-      ),
+        },
+      })),
     );
 
     await this.recomputeProgress(projectId);
@@ -303,7 +312,8 @@ export class TaskService {
 
   /**
    * `progress` on ClientProject used to be hand-entered by the PM (see the
-   * schema comment) — now it's derived here after every task mutation.
+   * schema comment). It's derived here when the set of tasks, their
+   * estimates, or their completion changes.
    * Weighted by estimateHours where set; a task with no estimate counts as
    * weight 1 rather than 0, so a project's progress isn't stuck at 0 just
    * because nobody's estimated anything yet. A project with zero tasks is

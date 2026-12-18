@@ -14,13 +14,51 @@
 ## Deploying
 
 ```bash
-cd /var/www/weblaud-backend
+cd /var/www/weblaud/backend
 ./scripts/deploy.sh
 ```
 
 The repo is self-contained. `@weblaud/upload-pro` is a normal registry
-dependency (`^1.1.0`), so the server needs nothing beside this checkout — no
-sibling `upload-pro` directory, no pre-build step.
+dependency (`^1.1.0`), so the server needs only this checkout.
+
+### Dashboard performance
+
+Deploy the API before the dashboard so the admin counts are available. Run
+`pnpm sync:indexes` on the API host to review missing indexes, including
+the status indexes on contacts, estimates, claimed audits and applications.
+Follow the database review and backup steps above before applying the plan.
+The API can serve the new counts before those indexes finish building.
+
+On a 1 GB VPS, keep the backend at one PM2 instance. Check `pm2 list`,
+`free -h` and `vmstat 1 30` while opening lists, saving a change and
+generating a PDF. Compare available memory, swap activity (`si` and `so`
+after the first row) and restarts. PDF libraries load on first use and
+stay loaded. A cold process can use less memory than a busy one. Avoid
+running multiple production builds at once on this host.
+
+The dashboard requests `?view=list` on the admin client project, contract
+and invoice tables. The default API responses are unchanged. Verify search
+by client, recipient and project manager, then open an invoice and a signed
+contract to check full details and document generation.
+
+From the deployed backend directory run `pnpm check:latency` during a slow
+period. It reports host CPU availability, RAM, load where available, connection
+setup and ten warm MongoDB pings. It reads the same environment as the API
+and prints no credentials, hostnames or application data. A warm ping measures
+round-trip time before query work. Compare it with the time for a simple
+authenticated read. A 100 ms round trip adds roughly 100 ms for each sequential
+command. Check the API and Atlas regions if this is high. The public health
+route only checks connection state, so it cannot measure this delay.
+
+When the dashboard and API share a host and network namespace, test
+`curl -fsS http://127.0.0.1:4000/api/v1/health` from the dashboard host.
+Confirm that this is the intended API, both apps use the same
+`INTERNAL_API_SECRET`, and no required proxy checks would be bypassed.
+Then set `API_LOOPBACK_PORT=4000` in the dashboard environment, adjusting
+the port if needed. Keep the public `API_BASE_URL` for media. Restart the
+dashboard with the updated environment. Verify sign-in, uploads and images.
+Clear `API_LOOPBACK_PORT` and restart to restore public routing. The dashboard
+never retries a failed write against a second destination.
 
 ## Upgrading @weblaud/upload-pro
 

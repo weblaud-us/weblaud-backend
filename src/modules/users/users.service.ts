@@ -8,7 +8,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { eligible, requirePartner } from '../work/access';
 import { lockWork } from '../work/models';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
@@ -71,13 +71,14 @@ export class UsersService {
     if (role) query.role = role;
     if (isActive !== undefined) query.isActive = isActive;
 
-    const data = await this.userModel
-      .find(query)
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean();
-
-    const count = await this.userModel.countDocuments(query);
+    const [data, count] = await Promise.all([
+      this.userModel
+        .find(query)
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      this.userModel.countDocuments(query),
+    ]);
 
     // Not `data`: ResponseInterceptor unwraps `data.data` when present, so a
     // `data` key here would collapse this whole envelope down to just the
@@ -98,6 +99,17 @@ export class UsersService {
       console.error('Error finding user:', error);
       return null; // Return null instead of throwing to prevent guard failures
     }
+  }
+
+  async findNotificationRecipients(ids: (string | Types.ObjectId)[]) {
+    // An invalid id should not prevent delivery to the other recipients.
+    const valid = ids.filter((id) => Types.ObjectId.isValid(id));
+    if (!valid.length) return [];
+    return this.userModel
+      .find({ _id: { $in: valid } })
+      .select('_id role isActive firstName email emailPreferences')
+      .maxTimeMS(2000)
+      .lean();
   }
 
   async findByEmail(email: string, withPassword = false) {

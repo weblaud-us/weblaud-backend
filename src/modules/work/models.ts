@@ -137,22 +137,24 @@ export async function lockWork(
     throw new ServiceUnavailableException('Workspace writes are paused.');
 }
 export async function verifyWorkIndexes(db: Connection) {
-  for (const { name, schema } of workModels) {
-    const required = schema.indexes().filter(([, opts]) => opts.unique);
-    if (!required.length) continue;
-    const indexes = await db.model(name).collection.listIndexes().toArray();
-    for (const [key, opts] of required) {
-      if (
-        !indexes.some(
-          (i) =>
-            i.unique &&
-            !i.sparse &&
-            JSON.stringify(i.key) === JSON.stringify(key) &&
-            JSON.stringify(i.partialFilterExpression) ===
-              JSON.stringify(opts.partialFilterExpression),
+  await Promise.all(
+    workModels.map(async ({ name, schema }) => {
+      const required = schema.indexes().filter(([, opts]) => opts.unique);
+      if (!required.length) return;
+      const indexes = await db.model(name).collection.listIndexes().toArray();
+      for (const [key, opts] of required) {
+        if (
+          !indexes.some(
+            (i) =>
+              i.unique &&
+              !i.sparse &&
+              JSON.stringify(i.key) === JSON.stringify(key) &&
+              JSON.stringify(i.partialFilterExpression) ===
+                JSON.stringify(opts.partialFilterExpression),
+          )
         )
-      )
-        throw new Error('Missing unique index on ' + name);
-    }
-  }
+          throw new Error('Missing unique index on ' + name);
+      }
+    }),
+  );
 }

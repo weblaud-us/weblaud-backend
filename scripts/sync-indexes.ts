@@ -21,6 +21,10 @@
 import 'reflect-metadata';
 import * as fs from 'fs';
 import mongoose, { Schema } from 'mongoose';
+import { Audit, AuditSchema } from '../src/modules/audits/schemas/audit.schema';
+import { Application, ApplicationSchema } from '../src/modules/career/schemas/application.schema';
+import { Contact, ContactSchema } from '../src/modules/contact/schemas/contact.schema';
+import { Estimate, EstimateSchema } from '../src/modules/estimates/schemas/estimate.schema';
 import {
   Approval,
   ApprovalSchema,
@@ -104,6 +108,10 @@ import {
 import { workModels } from '../src/modules/work/models';
 const MODELS: Array<[string, Schema]> = [
   ...workModels.map(({ name, schema }): [string, Schema] => [name, schema]),
+  [Audit.name, AuditSchema],
+  [Application.name, ApplicationSchema],
+  [Contact.name, ContactSchema],
+  [Estimate.name, EstimateSchema],
   [Approval.name, ApprovalSchema],
   [AuditLog.name, AuditLogSchema],
   [ChangeRequest.name, ChangeRequestSchema],

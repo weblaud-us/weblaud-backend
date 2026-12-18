@@ -29,6 +29,8 @@ export interface ProjectAccessActor {
 export interface PortalListOptions<S extends string = string> {
   statuses?: S[];
   visibleProjectIds?: Id[];
+  /** Only the fields needed by the dashboard preview and Today actions. */
+  attentionOnly?: boolean;
 }
 
 /**

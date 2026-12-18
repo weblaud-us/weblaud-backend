@@ -9,6 +9,10 @@ import { InjectModel } from '@nestjs/mongoose';
 import { randomBytes, timingSafeEqual } from 'crypto';
 import { ClientSession, isValidObjectId, Model, Types } from 'mongoose';
 import {
+  ADMIN_LIST_BATCH_SIZE,
+  listReference,
+} from 'src/common/utils/admin-list.util';
+import {
   Invoice,
   InvoiceDocument,
   InvoiceStatus,
@@ -243,6 +247,28 @@ export class InvoiceService {
       paymentMethods: dto.paymentMethods ?? defaults.defaultPaymentMethods,
       createdBy: userId,
     });
+  }
+
+  findList() {
+    return this.model
+      .aggregate([
+        { $sort: { createdAt: -1 } },
+        {
+          $project: {
+            number: 1,
+            billToName: 1,
+            status: 1,
+            total: 1,
+            currency: 1,
+            organization: 1,
+            project: 1,
+          },
+        },
+        ...listReference('organization'),
+        ...listReference('project'),
+      ])
+      .option({ batchSize: ADMIN_LIST_BATCH_SIZE })
+      .exec();
   }
 
   async findAll() {
@@ -974,12 +1000,15 @@ export class InvoiceService {
       query.status = { $ne: InvoiceStatus.DRAFT };
     }
 
-    const invoices = await this.model
-      .find(query)
-      .sort({ createdAt: -1 })
-      .populate('organization', 'name')
-      .populate('project', 'name')
-      .lean();
+    const rows = this.model.find(query).sort({ createdAt: -1 });
+    if (opts.attentionOnly) {
+      rows.select(
+        'number type status project total currency dueDate dueOnReceipt createdAt sentAt',
+      );
+    } else {
+      rows.populate('organization', 'name');
+    }
+    const invoices = await rows.populate('project', 'name').lean();
     return this.withAmountPaid(invoices);
   }
 

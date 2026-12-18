@@ -1,4 +1,21 @@
 import { DeliveryService } from './delivery.service';
+import { AdminCountsController } from './admin-counts.controller';
+import {
+  Application,
+  ApplicationSchema,
+} from '../career/schemas/application.schema';
+import { Career, CareerSchema } from '../career/schemas/career.schema';
+import { Insight, InsightSchema } from '../insights/schemas/insight.schema';
+import { Project, ProjectSchema } from '../project/schema/project.schema';
+import { Service, ServiceSchema } from '../services/schemas/service.schema';
+import {
+  TeamMember,
+  TeamMemberSchema,
+} from '../team/schemas/team-member.schema';
+import {
+  Testimonial,
+  TestimonialSchema,
+} from '../testimonial/schemas/testimonial.schema';
 import { DeliveryController } from './delivery.controller';
 import { LeadConversion, LeadConversionSchema } from './conversion.schema';
 import { User, UserSchema } from '../users/schemas/user.schema';
@@ -81,6 +98,13 @@ import { ClientProjectModule } from 'src/modules/client-project/client-project.m
       { name: Contact.name, schema: ContactSchema },
       { name: Estimate.name, schema: EstimateSchema },
       { name: Audit.name, schema: AuditSchema },
+      { name: Application.name, schema: ApplicationSchema },
+      { name: Career.name, schema: CareerSchema },
+      { name: Insight.name, schema: InsightSchema },
+      { name: Project.name, schema: ProjectSchema },
+      { name: Service.name, schema: ServiceSchema },
+      { name: TeamMember.name, schema: TeamMemberSchema },
+      { name: Testimonial.name, schema: TestimonialSchema },
 
       { name: ProjectUpdate.name, schema: ProjectUpdateSchema },
       { name: ProjectFile.name, schema: ProjectFileSchema },
@@ -100,6 +124,7 @@ import { ClientProjectModule } from 'src/modules/client-project/client-project.m
     ClientProjectModule,
   ],
   controllers: [
+    AdminCountsController,
     PortalDashboardController,
     OperationsController,
     DeliveryController,

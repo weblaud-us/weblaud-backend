@@ -1,5 +1,5 @@
 // Must stay the first import — Sentry hooks into Nest/Express as they load.
-import './instrument';
+import { reportException } from './instrument';
 import { NestFactory } from '@nestjs/core';
 import {
   ValidationPipe,
@@ -135,7 +135,7 @@ async function bootstrap() {
   );
 
   // Global filters and interceptors
-  app.useGlobalFilters(new HttpExceptionFilter(isProduction));
+  app.useGlobalFilters(new HttpExceptionFilter(isProduction, reportException));
   app.useGlobalInterceptors(new ResponseInterceptor());
 
   // API prefix

@@ -5,34 +5,25 @@ import { EstimateDocument } from '../estimates/schemas/estimate.schema';
 import { AuditDocument } from '../audits/schemas/audit.schema';
 
 type Counted = { _id: string | null; count: number };
-type Pipeline = [
-  { $match: Record<string, unknown> },
-  { $group: { _id: { $ifNull: [string, string] } } },
-];
-
-/**
- * A model whose aggregate() answers by the field being grouped on, so the
- * test reads as data rather than as call-order bookkeeping.
- */
 function fakeModel(
   byField: Record<string, Counted[]>,
   due: number,
   unclaimedAudits = 0,
 ) {
   return {
-    aggregate: jest.fn((pipeline: Pipeline) => {
-      const field = pipeline[1].$group._id.$ifNull[0].slice(1);
-      return { exec: () => Promise.resolve(byField[field] ?? []) };
+    aggregate: jest.fn().mockReturnValue({
+      exec: jest.fn().mockResolvedValue([
+        {
+          stages: byField.stage ?? [],
+          heard: byField.heardAbout ?? [],
+          utm: byField['attribution.utmSource'] ?? [],
+          due: due ? [{ count: due }] : [],
+        },
+      ]),
     }),
-    // The unclaimed-audit count is the only query asking for `email` to be absent.
-    countDocuments: jest.fn(
-      (filter: { email?: { $exists?: boolean }; status?: unknown }) => ({
-        exec: () =>
-          Promise.resolve(
-            filter.email?.$exists === false ? unclaimedAudits : due,
-          ),
-      }),
-    ),
+    countDocuments: jest.fn().mockReturnValue({
+      exec: jest.fn().mockResolvedValue(unclaimedAudits),
+    }),
   };
 }
 
@@ -116,14 +107,22 @@ describe('LeadsService.summary', () => {
 
     await service.summary();
 
-    for (const call of contacts.aggregate.mock.calls) {
-      expect(call[0][0].$match.status).toEqual({ $ne: 'spam' });
+    for (const model of [contacts, estimates, audits]) {
+      expect(model.aggregate).toHaveBeenCalledTimes(1);
     }
-    for (const call of audits.aggregate.mock.calls) {
-      expect(call[0][0].$match.email).toEqual({ $exists: true });
-    }
-    expect(contacts.countDocuments.mock.calls[0][0].status).toEqual({
-      $ne: 'spam',
-    });
+    expect(contacts.aggregate).toHaveBeenCalledWith([
+      { $match: { status: { $ne: 'spam' } } },
+      expect.objectContaining({ $facet: expect.any(Object) as unknown }),
+    ]);
+    expect(audits.aggregate).toHaveBeenCalledWith([
+      { $match: { email: { $exists: true } } },
+      expect.objectContaining({ $facet: expect.any(Object) as unknown }),
+    ]);
+    expect(contacts.countDocuments).not.toHaveBeenCalled();
+    expect(estimates.countDocuments).not.toHaveBeenCalled();
+    expect(audits.countDocuments).toHaveBeenCalledTimes(1);
+    expect(audits.countDocuments).toHaveBeenCalledWith(
+      expect.objectContaining({ email: { $exists: false } }),
+    );
   });
 });

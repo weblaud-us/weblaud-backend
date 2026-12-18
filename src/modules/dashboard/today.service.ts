@@ -559,9 +559,9 @@ export class TodayService {
         });
       months.push(...corrections);
     }
-    const sheets = await Promise.all(
-      months.map((m) => this.times.mine(String(actor._id), m)),
-    );
+    const sheets = months.length
+      ? await this.times.mineForMonths(String(actor._id), months)
+      : [];
     const { pending, summary } = personalHours(sheets, today);
     if (home) home.hours = summary;
     const labels = {
@@ -624,13 +624,15 @@ export class TodayService {
   private async company(actor: User, base: string, today: string) {
     const rows: ActionRow[] = [];
     const current = today.slice(0, 7);
-    for (let offset = 0; offset <= 3; offset++) {
-      const month = new Date(
+    const months = [0, 1, 2, 3].map((offset) =>
+      new Date(
         Date.UTC(+current.slice(0, 4), +current.slice(5) - 1 - offset, 1),
       )
         .toISOString()
-        .slice(0, 7);
-      const data = await this.work.period(month);
+        .slice(0, 7),
+    );
+    for (const data of await this.work.periods(months)) {
+      const month = data.calendar.month;
       for (const r of data.rows) {
         const id = r.member._id;
         if (id === String(actor._id) || r.paid) continue;

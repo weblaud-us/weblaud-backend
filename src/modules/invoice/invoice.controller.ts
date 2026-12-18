@@ -5,6 +5,7 @@ import {
   Get,
   Delete,
   Param,
+  Query,
   Body,
   ParseBoolPipe,
   DefaultValuePipe,
@@ -33,8 +34,8 @@ export class InvoiceController {
   }
 
   @Get()
-  findAll() {
-    return this.service.findAll();
+  findAll(@Query('view') view?: string) {
+    return view === 'list' ? this.service.findList() : this.service.findAll();
   }
 
   @Get(':id')

@@ -32,6 +32,7 @@ beforeAll(async () => {
     imports: [
       MongooseModule.forRoot('mongodb://127.0.0.1:27018', {
         dbName,
+        monitorCommands: true,
         serverSelectionTimeoutMS: 5000,
       }),
       MongooseModule.forFeature(workModels),
@@ -82,6 +83,79 @@ afterAll(async () => {
   )
     await store.db.dropDatabase();
   await app?.close();
+});
+it('reads three months once and keeps each employee, rate and month separate', async () => {
+  const today = jest.spyOn(clock, 'todayIn').mockReturnValue('2024-01-11');
+  try {
+    const months = ['2023-12', '2023-11', '2023-10'];
+    const people = await store.users.create(
+      ['P', 'Q'].map((firstName) => ({
+        firstName,
+        lastName: 'Test',
+        email: firstName + '@example.test',
+        role: 'employee',
+        hasActivated: true,
+      })),
+    );
+    const [p, q] = people;
+    for (const user of [p._id, q._id]) {
+      await store.model('EmploymentProfile').create({
+        user,
+        startDate: '2023-10-01',
+        endDate: '2023-12-31',
+        firstPayrollMonth: '2023-10',
+      });
+      await store.model('EmploymentTerms').insertMany(
+        ['2023-10', '2023-12'].map((effectiveMonth, index) => ({
+          user,
+          effectiveMonth,
+          revision: index + 1,
+          employmentType: 'remote',
+          salary: {
+            basic: (index + 1) * 10000,
+            houseRent: 0,
+            otherBenefits: 0,
+          },
+        })),
+      );
+      await store.model('TimesheetDay').insertMany(
+        months.map((month, i) => ({
+          user,
+          month,
+          date: new Date(month + '-01'),
+          note: String(user),
+          status: i === 1 ? 'draft' : 'submitted',
+          minutes: 120 + i,
+        })),
+      );
+    }
+    const commands: string[] = [];
+    const record = (event: { commandName: string }) =>
+      commands.push(event.commandName);
+    const client = store.db.getClient();
+    client.on('commandStarted', record);
+    try {
+      const result = await app.get(WorkStore).periods(months, String(p._id));
+      expect(commands.filter((c) => c === 'find')).toHaveLength(8);
+      expect(result.map((ctx) => ctx.calendar.month)).toEqual(months);
+      expect(result.map((ctx) => ctx.rows[0].snapshot.salary.basic)).toEqual([
+        20000, 10000, 10000,
+      ]);
+      for (const [i, ctx] of result.entries()) {
+        expect(ctx.rows).toHaveLength(1);
+        expect(ctx.rows[0].entries).toMatchObject([
+          { note: String(p._id), minutes: 120 + i },
+        ]);
+      }
+    } finally {
+      client.off('commandStarted', record);
+    }
+    const pending = await call('A').get('/timesheets/team/pending').expect(200);
+    expect(pending.body).toEqual({ count: 4 });
+    await call('R').get('/timesheets/team/pending').expect(403);
+  } finally {
+    today.mockRestore();
+  }
 });
 it('keeps drafts private, locks reviewed months and atomically posts, replays and reverses payouts', async () => {
   const a = call('A'),

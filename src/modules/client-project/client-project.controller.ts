@@ -5,6 +5,7 @@ import {
   Get,
   Delete,
   Param,
+  Query,
   Body,
   UseGuards,
   Req,
@@ -40,8 +41,8 @@ export class ClientProjectController {
   }
 
   @Get()
-  findAll() {
-    return this.service.findAll();
+  findAll(@Query('view') view?: string) {
+    return view === 'list' ? this.service.findList() : this.service.findAll();
   }
 
   @Get(':id')

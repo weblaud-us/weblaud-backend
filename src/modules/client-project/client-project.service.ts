@@ -6,6 +6,10 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import {
+  ADMIN_LIST_BATCH_SIZE,
+  listReference,
+} from 'src/common/utils/admin-list.util';
+import {
   ClientProject,
   ClientProjectDocument,
   ClientProjectStatus,
@@ -90,6 +94,26 @@ export class ClientProjectService {
     });
 
     return project;
+  }
+
+  findList() {
+    return this.model
+      .aggregate([
+        { $sort: { createdAt: -1 } },
+        {
+          $project: {
+            name: 1,
+            progress: 1,
+            status: 1,
+            organization: 1,
+            projectManager: 1,
+          },
+        },
+        ...listReference('organization'),
+        ...listReference('projectManager'),
+      ])
+      .option({ batchSize: ADMIN_LIST_BATCH_SIZE })
+      .exec();
   }
 
   async findAll() {

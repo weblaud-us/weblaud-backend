@@ -1,4 +1,8 @@
-import { Injectable, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { WorkStore, Row, uid, asDay, by } from './store';
 import { FinanceActor } from '../finance/finance-history.service';
 import { bad, conflict, fields, flag, int, str } from './input';
@@ -43,11 +47,28 @@ export function approvalBlock(r: Row, self: boolean) {
             ? 'invalid-calendar'
             : null;
 }
+
+function teamState(r: Row) {
+  if (r.paid) return 'paid';
+  if (r.state.approval) return 'approved';
+  return !approvalBlock(r, false) && r.totals.submittedDays ? 'ready' : 'open';
+}
+
 @Injectable()
 export class TimesheetService {
   constructor(private readonly store: WorkStore) {}
   async mine(id: string, m: string) {
-    const r = await this.store.one(m, id);
+    return this.mySheet(await this.store.one(m, id));
+  }
+  async mineForMonths(id: string, months: string[]) {
+    const periods = await this.store.periods(months, id);
+    return periods.map(({ rows }) => {
+      if (!rows[0])
+        throw new NotFoundException('No employment for this month.');
+      return this.mySheet(rows[0]);
+    });
+  }
+  private mySheet(r: Row) {
     remote(r);
     const { calendar, eligibility, totals, state, estimate } = r;
     const lockReason = r.paid ? 'paid' : state.approval ? 'approved' : null;
@@ -144,13 +165,7 @@ export class TimesheetService {
       totals: r.totals,
       eligibility: r.eligibility,
       expectedMinutes: r.calendar.expectedMinutes,
-      state: r.paid
-        ? 'paid'
-        : r.state.approval
-          ? 'approved'
-          : !approvalBlock(r, false) && r.totals.submittedDays
-            ? 'ready'
-            : 'open',
+      state: teamState(r),
     }));
     const daily = Array.from(
       { length: new Date(+m.slice(0, 4), +m.slice(5), 0).getDate() },
@@ -196,14 +211,22 @@ export class TimesheetService {
     const today = todayIn(),
       y = +today.slice(0, 4),
       n = +today.slice(5, 7);
+    const months = [1, 2, 3].map((i) =>
+      new Date(Date.UTC(y, n - i - 1, 1)).toISOString().slice(0, 7),
+    );
+    // The sidebar needs only the count, never the daily team charts.
+    const periods = await this.store.periods(months);
     let count = 0;
-    for (let i = 1; i <= 3; i++)
-      count += (
-        await this.team(
-          id,
-          new Date(Date.UTC(y, n - i - 1, 1)).toISOString().slice(0, 7),
+    for (const { rows } of periods) {
+      for (const r of rows) {
+        if (
+          r.member._id !== id &&
+          r.employmentType === 'remote' &&
+          teamState(r) === 'ready'
         )
-      ).counts.ready;
+          count++;
+      }
+    }
     return { count };
   }
   async review(a: FinanceActor, id: string, m: string) {

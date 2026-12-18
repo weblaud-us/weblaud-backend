@@ -107,3 +107,4 @@ export class Estimate {
 }
 
 export const EstimateSchema = SchemaFactory.createForClass(Estimate);
+EstimateSchema.index({ status: 1, createdAt: -1 });

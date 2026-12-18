@@ -340,7 +340,7 @@ it('resumes invites and project creation, scopes tasks, checks evidence and acti
 });
 
 it('keeps an employee’s own timesheet independent from partner finance and other staff', async () => {
-  const period = jest.fn().mockResolvedValue({ rows: [] });
+  const periods = jest.fn().mockResolvedValue([]);
   const entries = { countDocuments: jest.fn().mockResolvedValue(2) };
   const settings = {
     findById: () => ({
@@ -348,37 +348,37 @@ it('keeps an employee’s own timesheet independent from partner finance and oth
     }),
   };
   const context = { context: async () => ({ remoteMonths: ['2026-11'] }) };
-  const paid = jest
-    .fn()
-    .mockReturnValue({
-      sort: () => ({
-        select: () => ({
-          lean: async () => ({
-            month: '2026-11',
-            paidOn: '2026-12-07',
-            amount: 987654,
-          }),
+  const paid = jest.fn().mockReturnValue({
+    sort: () => ({
+      select: () => ({
+        lean: async () => ({
+          month: '2026-11',
+          paidOn: '2026-12-07',
+          amount: 987654,
         }),
       }),
-    });
-  const mine = jest.fn().mockResolvedValue({
-    canEdit: true,
-    days: [
-      { date: '2026-11-01', status: 'returned' },
-      { date: '2026-11-02', status: 'submitted' },
-    ],
-    totals: { missingDays: ['2026-11-03'] },
-    calendar: { working: [] },
-    eligibility: {},
+    }),
   });
+  const mineForMonths = jest.fn().mockResolvedValue([
+    {
+      canEdit: true,
+      days: [
+        { date: '2026-11-01', status: 'returned' },
+        { date: '2026-11-02', status: 'submitted' },
+      ],
+      totals: { missingDays: ['2026-11-03'] },
+      calendar: { working: [] },
+      eligibility: {},
+    },
+  ]);
   const unused = {} as any;
   const actions = new TodayService(
     unused,
     unused,
     unused,
     context as any,
-    { mine } as any,
-    { period, model: () => ({ findOne: paid }) } as any,
+    { mineForMonths } as any,
+    { periods, model: () => ({ findOne: paid }) } as any,
     unused,
     unused,
     unused,
@@ -402,15 +402,16 @@ it('keeps an employee’s own timesheet independent from partner finance and oth
   expect(
     mineOnly.items.every((i) => i.href.startsWith('/portal/timesheet?')),
   ).toBe(true);
-  expect(mine).toHaveBeenCalledWith(String(employee._id), '2026-11');
+  expect(mineForMonths).toHaveBeenCalledWith(String(employee._id), ['2026-11']);
   expect(entries.countDocuments).not.toHaveBeenCalled();
-  expect(period).not.toHaveBeenCalled();
+  expect(periods).not.toHaveBeenCalled();
   const combined = await actions.list({ ...employee, isPartner: true }, {});
   expect(combined.unavailable).toEqual([]);
   expect(combined.items.filter((i) => i.category === 'Finance')).toHaveLength(
     2,
   );
-  expect(period).toHaveBeenCalled();
+  expect(periods).toHaveBeenCalledTimes(1);
+  expect(periods.mock.calls[0][0]).toHaveLength(4);
   const preview = await actions.list(
     { ...employee, isPartner: true },
     { home: '1', limit: '1' },
@@ -418,7 +419,7 @@ it('keeps an employee’s own timesheet independent from partner finance and oth
   expect(preview.items).toHaveLength(1);
   expect(preview.home?.company?.finance).toBe(2);
   expect(preview.home?.hours?.remaining).toBe(2);
-  mine.mockRejectedValueOnce(new Error('unavailable'));
+  mineForMonths.mockRejectedValueOnce(new Error('unavailable'));
   expect((await actions.list(employee, {})).unavailable).toEqual([
     'Timesheets',
   ]);

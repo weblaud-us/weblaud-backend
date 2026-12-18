@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import PDFDocument from 'pdfkit';
+import { createPdfDocument } from './pdf-document';
 import { LOGO_BLUE, LOGO_LETTERS, LOGO_MARK } from '../invoice/pdf/logo';
 
 // Share the approved invoice artwork and the fonts copied by nest-cli.json.
@@ -14,7 +14,7 @@ const bottom = 72;
 const valueX = left + 137;
 
 export class Letterhead {
-  private doc: InstanceType<typeof PDFDocument>;
+  private doc: ReturnType<typeof createPdfDocument>;
   private width: number;
   private page = 0;
   private sectionNumber = 0;
@@ -23,7 +23,7 @@ export class Letterhead {
     private title: string,
     private category: string,
   ) {
-    const doc = new PDFDocument({
+    const doc = createPdfDocument({
       size: 'A4',
       margins: { left, right: left, top, bottom },
       info: { Title: title, Author: 'WebLaud LLC', Creator: 'WebLaud' },

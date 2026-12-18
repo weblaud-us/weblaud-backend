@@ -58,14 +58,15 @@ export class InsightService {
   async findAllAdmin(page = 1, limit = 20) {
     const skip = (page - 1) * limit;
 
-    const items = await this.insightModel
-      .find()
-      .sort({ publishedAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
-
-    const total = await this.insightModel.countDocuments();
+    const [items, total] = await Promise.all([
+      this.insightModel
+        .find()
+        .sort({ publishedAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      this.insightModel.countDocuments(),
+    ]);
 
     return {
       items,

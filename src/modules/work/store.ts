@@ -42,6 +42,21 @@ export type Context = Awaited<ReturnType<WorkStore['period']>>;
 export type Row = Context['rows'][number];
 export type Session = ClientSession | null;
 type SchemaTypes = typeof workSchemas;
+
+function groupBy<T>(items: T[], keyOf: (item: NoInfer<T>) => string) {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return groups;
+}
+
+const userMonth = (item: { user: unknown; month: string }) =>
+  uid(item.user) + '/' + item.month;
+
 @Injectable()
 export class WorkStore {
   constructor(
@@ -56,8 +71,15 @@ export class WorkStore {
     return this.db.model<InferSchemaType<SchemaTypes[K]>>(name);
   }
   private verified = 0;
+  private verifying?: Promise<void>;
   async ready() {
     if (this.verified > Date.now()) return;
+    // Concurrent saves after the check expires can share the same result.
+    if (this.verifying) return this.verifying;
+    this.verifying = this.checkIndexes();
+    return this.verifying;
+  }
+  private async checkIndexes() {
     try {
       await verifyWorkIndexes(this.db);
       this.verified = Date.now() + 60000;
@@ -67,6 +89,8 @@ export class WorkStore {
         'WorkStore',
       );
       throw new ServiceUnavailableException();
+    } finally {
+      this.verifying = undefined;
     }
   }
   async lock(
@@ -114,18 +138,115 @@ export class WorkStore {
       posting: !!c?.posting,
     };
   }
-  async period(m: string, userId?: string, s: Session = null) {
-    month(m);
-    const today = todayIn(),
-      ctrl = await this.control(s);
-    const filter = userId ? { user: new Types.ObjectId(userId) } : {};
-    const start = m + '-01',
-      end = dates(m).at(-1)!;
-    const holidays = await this.model('WorkHoliday')
-      .find({ active: true, date: { $gte: start, $lte: end } })
+  private async loadPeriods(
+    months: string[],
+    userId: string | undefined,
+    s: Session,
+  ) {
+    const sorted = [...months].sort();
+    const last = sorted.at(-1)!;
+    const filter =
+      userId === undefined ? {} : { user: new Types.ObjectId(userId) };
+    const periodFilter = { ...filter, month: { $in: months } };
+    const holidaysQuery = this.model('WorkHoliday')
+      .find({
+        active: true,
+        date: { $gte: sorted[0] + '-01', $lte: dates(last).at(-1)! },
+      })
+      .select('date name')
       .sort({ date: 1 })
       .session(s)
       .lean();
+    const profilesQuery = this.model('EmploymentProfile')
+      .find(filter)
+      .select('-history')
+      .session(s)
+      .lean();
+    const termsQuery = this.model('EmploymentTerms')
+      .find({ ...filter, effectiveMonth: { $lte: last } })
+      .select('+salary')
+      .session(s)
+      .lean();
+    const recordsQuery = this.model('WorkMonth')
+      .find(periodFilter)
+      .session(s)
+      .lean();
+    const daysQuery = this.model('TimesheetDay')
+      .find(periodFilter)
+      .sort({ date: 1 })
+      .session(s)
+      .lean();
+    const paymentsQuery = this.model('PayrollPayment')
+      .find(periodFilter)
+      .session(s)
+      .lean();
+
+    // Mongoose queries are lazy. Never overlap commands on one transaction
+    // session. Outside writes, all seven reads are independent.
+    const [ctrl, holidays, profiles, terms, records, days, payments] = s
+      ? ([
+          await this.control(s),
+          await holidaysQuery,
+          await profilesQuery,
+          await termsQuery,
+          await recordsQuery,
+          await daysQuery,
+          await paymentsQuery,
+        ] as const)
+      : await Promise.all([
+          this.control(),
+          holidaysQuery,
+          profilesQuery,
+          termsQuery,
+          recordsQuery,
+          daysQuery,
+          paymentsQuery,
+        ]);
+    const users = await this.users
+      .find({ _id: { $in: profiles.map((p) => p.user) } })
+      .select(
+        'firstName lastName avatar title role isPartner isActive hasActivated',
+      )
+      .session(s)
+      .lean();
+    return {
+      ctrl,
+      holidays,
+      profiles,
+      termsByUser: groupBy(terms, (t) => uid(t.user)),
+      users: new Map(users.map((u) => [uid(u._id), u])),
+      records: groupBy(records, userMonth),
+      days: groupBy(days, userMonth),
+      payments: groupBy(payments, userMonth),
+    };
+  }
+  async period(m: string, userId?: string, s: Session = null) {
+    return (await this.periods([m], userId, s))[0];
+  }
+  async periods(months: string[], userId?: string, s: Session = null) {
+    if (!months.length) return [];
+    months.forEach(month);
+    const today = todayIn();
+    const data = await this.loadPeriods(months, userId, s);
+    return months.map((m) => this.buildPeriod(m, today, data));
+  }
+  private buildPeriod(
+    m: string,
+    today: string,
+    data: Awaited<ReturnType<WorkStore['loadPeriods']>>,
+  ) {
+    const {
+      ctrl,
+      holidays,
+      profiles,
+      termsByUser,
+      users,
+      records,
+      days,
+      payments,
+    } = data;
+    const start = m + '-01',
+      end = dates(m).at(-1)!;
     const cal = {
       ...calendar(
         m,
@@ -135,49 +256,21 @@ export class WorkStore {
       ),
       calendarRevision: ctrl.calendarRevision,
     };
-    const profiles = await this.model('EmploymentProfile')
-      .find(filter)
-      .session(s)
-      .lean();
-    const users = await this.users
-      .find({ _id: { $in: profiles.map((p) => p.user) } })
-      .select(
-        'firstName lastName avatar title role isPartner isActive hasActivated',
-      )
-      .session(s)
-      .lean();
-    const terms = await this.model('EmploymentTerms')
-      .find({ ...filter, effectiveMonth: { $lte: m } })
-      .select('+salary')
-      .session(s)
-      .lean();
-    const wm = await this.model('WorkMonth')
-      .find({ ...filter, month: m })
-      .session(s)
-      .lean();
-    const days = await this.model('TimesheetDay')
-      .find({ ...filter, month: m })
-      .sort({ date: 1 })
-      .session(s)
-      .lean();
-    const payments = await this.model('PayrollPayment')
-      .find({ ...filter, month: m })
-      .session(s)
-      .lean();
     const rows = profiles.flatMap((profile) => {
-      const same = (item: { user: unknown }) =>
-        uid(item.user) === uid(profile.user);
-      const u = users.find((u) => uid(u._id) === uid(profile.user));
+      const id = uid(profile.user);
+      const key = userMonth({ user: id, month: m });
+      const u = users.get(id);
       if (!u) return [];
+      const terms = termsByUser.get(id) ?? [];
       const t = effective(
-        terms.filter(same) as ((typeof terms)[number] & {
+        terms as ((typeof terms)[number] & {
           effectiveMonth: string;
           revision: number;
         })[],
         m,
       );
-      const record = wm.find(same),
-        slips = payments.filter(same),
+      const record = records.get(key)?.[0],
+        slips = payments.get(key) ?? [],
         paid = slips.find((p) => p.status === 'paid');
       const approval = record?.approval;
       const frozen = paid?.snapshot ?? approval?.snapshot;
@@ -215,15 +308,16 @@ export class WorkStore {
       const employmentType = (frozen?.employmentType ??
         t?.employmentType) as Kind;
       const salary = frozen?.salary ?? t?.salary ?? null;
-      const entries = days.filter(same);
+      const entries = days.get(key) ?? [];
       const submitted = entries.filter((d) => d.status === 'submitted');
       const submittedMinutes = submitted.reduce((a, d) => a + d.minutes!, 0);
+      const enteredDates = new Set(entries.map((e) => asDay(e.date!)));
       const missingDays = activeCal.working.filter(
         (date) =>
           date < today &&
           date >= eligibility.from &&
           date <= eligibility.through &&
-          !entries.some((e) => asDay(e.date!) === date),
+          !enteredDates.has(date),
       );
       const exclusions = [
         ...missingDays.map((date) => ({ date, status: 'missing' })),

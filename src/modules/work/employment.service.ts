@@ -19,14 +19,19 @@ export class EmploymentService {
   async context(user: User) {
     const today = todayIn(),
       current = today.slice(0, 7);
-    const p = await this.store
-      .model('EmploymentProfile')
-      .findOne({ user: user._id })
-      .lean();
-    const terms = (await this.store
-      .model('EmploymentTerms')
-      .find({ user: user._id })
-      .lean()) as {
+    const [p, versions] = await Promise.all([
+      this.store
+        .model('EmploymentProfile')
+        .findOne({ user: user._id })
+        .select('startDate endDate')
+        .lean(),
+      this.store
+        .model('EmploymentTerms')
+        .find({ user: user._id, effectiveMonth: { $lte: current } })
+        .select('effectiveMonth revision employmentType')
+        .lean(),
+    ]);
+    const terms = versions as {
       effectiveMonth: string;
       revision: number;
       employmentType: string;
@@ -192,16 +197,14 @@ export class EmploymentService {
           affectedMonths,
           lockedMonths,
         };
-      await this.store
-        .model('EmploymentProfile')
-        .updateOne(
-          { user: id },
-          {
-            $set: { ...dates, revision },
-            $push: { history: { ...by(a), ...dates, revision } },
-          },
-          { session: s, upsert: true },
-        );
+      await this.store.model('EmploymentProfile').updateOne(
+        { user: id },
+        {
+          $set: { ...dates, revision },
+          $push: { history: { ...by(a), ...dates, revision } },
+        },
+        { session: s, upsert: true },
+      );
       if (change)
         await this.store
           .model('EmploymentTerms')

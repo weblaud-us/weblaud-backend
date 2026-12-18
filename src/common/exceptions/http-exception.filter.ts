@@ -9,7 +9,6 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { isArray } from 'class-validator';
-import * as Sentry from '@sentry/nestjs';
 import { redactUrl } from '../utils/sentry-scrub.util';
 
 @Catch()
@@ -23,7 +22,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
    * raw `.message` echoed straight to the caller. `disableErrorMessages` on the
    * ValidationPipe only ever covered validation output, not this path.
    */
-  constructor(private readonly isProduction = false) {}
+  constructor(
+    private readonly isProduction = false,
+    private readonly reportException?: (error: unknown) => void,
+  ) {}
 
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
@@ -72,7 +74,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     // Only real faults go to Sentry — 4xx is the caller's mistake, not ours.
     // A no-op unless SENTRY_DSN is set (see src/instrument.ts).
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
-      Sentry.captureException(exception);
+      this.reportException?.(exception);
     }
 
     // The full detail is already in the log line above; the client gets none of

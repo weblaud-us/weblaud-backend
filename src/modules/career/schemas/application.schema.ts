@@ -79,3 +79,4 @@ export class Application {
 }
 
 export const ApplicationSchema = SchemaFactory.createForClass(Application);
+ApplicationSchema.index({ status: 1, createdAt: -1 });

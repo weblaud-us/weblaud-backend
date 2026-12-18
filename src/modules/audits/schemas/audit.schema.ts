@@ -151,3 +151,7 @@ export class Audit {
 }
 
 export const AuditSchema = SchemaFactory.createForClass(Audit);
+AuditSchema.index(
+  { status: 1, claimedAt: -1, createdAt: -1 },
+  { partialFilterExpression: { email: { $exists: true } } },
+);

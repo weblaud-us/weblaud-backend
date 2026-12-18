@@ -2,6 +2,7 @@
   "rootDir": "..",
   "testEnvironment": "node",
   "testMatch": [
+    "<rootDir>/test/admin-counts.integration.spec.ts",
     "<rootDir>/test/operations.integration.spec.ts",
     "<rootDir>/test/portal-releases.integration.spec.ts"
   ],

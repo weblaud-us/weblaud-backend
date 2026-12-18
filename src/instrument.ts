@@ -8,7 +8,6 @@
  * DSN isn't already in the environment, read just the SENTRY_* keys from
  * .env ourselves — nothing else is loaded early.
  */
-import * as Sentry from '@sentry/nestjs';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { scrubSentryEvent } from './common/utils/sentry-scrub.util';
@@ -32,8 +31,13 @@ function fromDotEnv(key: string): string | undefined {
 }
 
 const dsn = process.env.SENTRY_DSN || fromDotEnv('SENTRY_DSN');
+export let reportException: ((error: unknown) => void) | undefined;
 
 if (dsn) {
+  // Keep instrumentation synchronous and ahead of Nest, but don't load the
+  // SDK and its integrations on servers with monitoring disabled.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const Sentry = require('@sentry/nestjs') as typeof import('@sentry/nestjs');
   Sentry.init({
     dsn,
     environment:
@@ -59,4 +63,5 @@ if (dsn) {
     // …and scrub again before sending, in case an integration adds any.
     beforeSend: (event) => scrubSentryEvent(event),
   });
+  reportException = (error) => Sentry.captureException(error);
 }

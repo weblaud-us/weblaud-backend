@@ -80,3 +80,4 @@ export class Contact {
 }
 
 export const ContactSchema = SchemaFactory.createForClass(Contact);
+ContactSchema.index({ status: 1, createdAt: -1 });

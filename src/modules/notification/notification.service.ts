@@ -8,6 +8,7 @@ import {
 } from './schemas/notification.schema';
 import { MailService } from 'src/modules/mail/mail.service';
 import { UsersService } from 'src/modules/users/users.service';
+import type { User } from 'src/modules/users/schemas/user.schema';
 import { PushService } from 'src/modules/push/push.service';
 import { signUnsubscribeToken } from 'src/common/utils/email-preference-token.util';
 import { siteUrl } from 'src/common/utils/site-url.util';
@@ -64,66 +65,71 @@ export class NotificationService {
    * carries the same guarantee.
    */
   async notify(input: CreateNotificationInput): Promise<void> {
+    const { user, ...message } = input;
+    return this.notifyMany([user], message);
+  }
+
+  async notifyMany(
+    userIds: (string | Types.ObjectId)[],
+    input: Omit<CreateNotificationInput, 'user'>,
+  ): Promise<void> {
+    if (!userIds.length) return;
     const { email, ...record } = input;
-    const target = await this.users
-      .findOne(input.user.toString())
-      .catch(() => null);
-    if (!target || target.isActive === false) return;
     const workNotice = /^(timesheet_|salary_)/.test(input.type);
-    if (target.role === 'employee' && !workNotice) return;
-    if (workNotice && !['admin', 'manager', 'employee'].includes(target.role))
-      return;
+    // Fetch only delivery fields once per event. MongoDB returns a single row
+    // for each matching account even when multiple roles name the same person.
+    const recipients = await this.users
+      .findNotificationRecipients(userIds)
+      .catch((err: unknown) => {
+        this.logger.error('Failed to load notification recipients', err);
+        return [];
+      });
+    const targets = recipients.filter((target) => {
+      if (target.isActive === false) return false;
+      return workNotice
+        ? ['admin', 'manager', 'employee'].includes(target.role)
+        : target.role !== 'employee';
+    });
+    if (!targets.length) return;
 
     try {
-      await this.model.create(record);
+      await this.model.insertMany(
+        targets.map((target) => ({ ...record, user: target._id })),
+        { ordered: false },
+      );
     } catch (err) {
       this.logger.error(
-        `Failed to create notification for user ${input.user}`,
+        'Failed to create in-app notifications',
         err instanceof Error ? err.stack : String(err),
       );
     }
 
-    // Phone/desktop push for every device the user turned it on for. Never
-    // rejects, and is a no-op without VAPID keys or subscriptions.
-    await this.push.sendToUser(input.user, {
+    const payload = {
       title: input.title,
       body: input.body,
       link: input.link,
       // Same event about the same page replaces itself; different ones stack.
       tag: input.link ? `${input.type}:${input.link}` : input.type,
-    });
-
-    if (email) {
-      await this.dispatchEmail(input.user, email, input.link);
-    }
+    };
+    await Promise.all(
+      targets.flatMap((target) => {
+        const delivery = [this.push.sendToUser(target._id, payload)];
+        if (email) delivery.push(this.dispatchEmail(target, email, input.link));
+        return delivery;
+      }),
+    );
   }
 
-  /** Fan-out helper for events that notify more than one person (e.g. a client update notifies the whole team). */
-  async notifyMany(
-    userIds: (string | Types.ObjectId)[],
-    input: Omit<CreateNotificationInput, 'user'>,
-  ) {
-    await Promise.all(userIds.map((user) => this.notify({ ...input, user })));
-  }
-
-  /**
-   * Looks the recipient up for their email + per-category preference,
-   * respects an opt-out, and sends via MailService. Isolated from notify()'s
-   * try/catch above so a missing user or an SMTP failure here can never
-   * surface as a failure of the (already-succeeded) in-app notification.
-   */
+  /** Respect per-category opt-outs and isolate SMTP failures from the save. */
   private async dispatchEmail(
-    userId: string | Types.ObjectId,
+    user: Pick<User, '_id' | 'email' | 'firstName' | 'emailPreferences'>,
     email: NonNullable<CreateNotificationInput['email']>,
     link?: string,
   ): Promise<void> {
+    const userId = String(user._id);
     try {
-      const user = await this.users.findOne(userId.toString());
-      if (!user?.email) return;
-
-      const preferences = user.emailPreferences as
-        Record<EmailCategory, boolean> | undefined;
-      if (preferences?.[email.category] === false) return;
+      if (!user.email || user.emailPreferences?.[email.category] === false)
+        return;
 
       const secret = this.config.get<string>('mail.unsubscribeSecret');
       const portalBase = this.config.get<string>('portal.baseUrl');
@@ -135,8 +141,8 @@ export class NotificationService {
         ? siteUrl(
             portalBase,
             `/email-preferences/unsubscribe?${new URLSearchParams({
-              uid: userId.toString(),
-              token: signUnsubscribeToken(userId.toString(), secret),
+              uid: userId,
+              token: signUnsubscribeToken(userId, secret),
               category: email.category,
             })}`,
           )

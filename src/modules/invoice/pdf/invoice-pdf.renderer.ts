@@ -1,5 +1,5 @@
 import { join } from 'path';
-import PDFDocument from 'pdfkit';
+import { createPdfDocument } from '../../documents/pdf-document';
 import { InvoicePdfModel, LabelledValue } from './invoice-pdf.model';
 import { LOGO_BLUE, LOGO_LETTERS, LOGO_MARK } from './logo';
 
@@ -53,12 +53,12 @@ interface TextStyle {
 }
 
 class InvoicePdfRenderer {
-  readonly doc: InstanceType<typeof PDFDocument>;
+  readonly doc: ReturnType<typeof createPdfDocument>;
   private page = 0;
   private columns: ReturnType<InvoicePdfRenderer['measureColumns']>;
 
   constructor(private readonly model: InvoicePdfModel) {
-    this.doc = new PDFDocument({
+    this.doc = createPdfDocument({
       size: 'LETTER',
       margin: 0,
       autoFirstPage: false,

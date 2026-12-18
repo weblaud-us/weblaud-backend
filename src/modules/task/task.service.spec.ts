@@ -27,6 +27,7 @@ describe('TaskService — completedAt (weekly digest)', () => {
       status,
       completedAt,
       save: jest.fn().mockResolvedValue(undefined),
+      populate: jest.fn().mockResolvedValue(undefined),
     };
     return doc;
   }
@@ -37,8 +38,14 @@ describe('TaskService — completedAt (weekly digest)', () => {
       lean: jest.fn().mockResolvedValue([]),
     };
     model = {
-      create: jest.fn().mockImplementation((d) => Promise.resolve({ _id: 't1', ...d })),
+      create: jest
+        .fn()
+        .mockImplementation((d) =>
+          Promise.resolve({ ...taskDoc(d.status), ...d }),
+        ),
+      bulkWrite: jest.fn().mockResolvedValue({ matchedCount: 2 }),
       findById: jest.fn(),
+      findOneAndUpdate: jest.fn().mockResolvedValue(null),
       find: jest.fn().mockReturnValue(leanEmpty),
       updateOne: jest.fn().mockResolvedValue({}),
       countDocuments: jest.fn().mockResolvedValue(0),
@@ -60,8 +67,6 @@ describe('TaskService — completedAt (weekly digest)', () => {
       } as any,
       { notify: jest.fn() } as any,
     );
-    // findOne() re-reads the populated task for the response — irrelevant here.
-    jest.spyOn(service as any, 'findOne').mockResolvedValue({});
   });
 
   it('stamps completedAt when a task moves into done', async () => {
@@ -69,6 +74,24 @@ describe('TaskService — completedAt (weekly digest)', () => {
     model.findById.mockResolvedValue(doc);
     await service.update('t1', { status: TaskStatus.DONE } as any, pm);
     expect(doc.completedAt).toBeInstanceOf(Date);
+    expect(model.find).toHaveBeenCalledWith({ project: PROJECT });
+  });
+
+  it('returns the saved task without rereading it or recalculating progress for a title edit', async () => {
+    const doc = taskDoc(TaskStatus.TODO);
+    model.findById.mockResolvedValue(doc);
+    expect(await service.update('t1', { title: 'Revised title' }, pm)).toBe(
+      doc,
+    );
+    expect(doc.populate).toHaveBeenCalledTimes(1);
+    expect(model.findById).toHaveBeenCalledTimes(1);
+    expect(model.find).not.toHaveBeenCalled();
+  });
+
+  it('recalculates weighted progress after a change in estimated hours', async () => {
+    model.findById.mockResolvedValue(taskDoc(TaskStatus.TODO));
+    await service.update('t1', { estimateHours: 2 }, pm);
+    expect(model.find).toHaveBeenCalledWith({ project: PROJECT });
   });
 
   it('keeps the original time when an already-done task is edited', async () => {
@@ -87,7 +110,11 @@ describe('TaskService — completedAt (weekly digest)', () => {
   });
 
   it('stamps completedAt for a task created straight into done', async () => {
-    await service.create(PROJECT, { title: 'Done already', status: TaskStatus.DONE } as any, pm);
+    await service.create(
+      PROJECT,
+      { title: 'Done already', status: TaskStatus.DONE } as any,
+      pm,
+    );
     expect(model.create).toHaveBeenCalledWith(
       expect.objectContaining({ completedAt: expect.any(Date) }),
     );
@@ -96,7 +123,9 @@ describe('TaskService — completedAt (weekly digest)', () => {
   it('a drag into done keeps an existing completedAt; a drag out clears it', async () => {
     // First find() is the ownership check; later ones are recomputeProgress.
     model.find.mockReturnValueOnce({
-      select: jest.fn().mockResolvedValue([{ project: PROJECT }, { project: PROJECT }]),
+      select: jest
+        .fn()
+        .mockResolvedValue([{ project: PROJECT }, { project: PROJECT }]),
     });
     await service.reorder(
       {
@@ -107,19 +136,56 @@ describe('TaskService — completedAt (weekly digest)', () => {
       } as any,
       pm,
     );
-    expect(model.updateOne).toHaveBeenCalledWith({ _id: 'a' }, [
+    expect(model.updateOne).not.toHaveBeenCalled();
+    expect(model.bulkWrite).toHaveBeenCalledTimes(1);
+    expect(model.bulkWrite).toHaveBeenCalledWith([
       {
-        $set: {
-          status: TaskStatus.DONE,
-          order: 0,
-          completedAt: { $ifNull: ['$completedAt', '$$NOW'] },
-          blocker: '$$REMOVE', blockerHistory: expect.objectContaining({ $cond: expect.any(Array) }),
+        updateOne: {
+          filter: { _id: 'a', project: PROJECT },
+          update: [
+            {
+              $set: {
+                status: TaskStatus.DONE,
+                order: 0,
+                completedAt: { $ifNull: ['$completedAt', '$$NOW'] },
+                blocker: '$$REMOVE',
+                blockerHistory: expect.objectContaining({
+                  $cond: expect.any(Array),
+                }),
+              },
+            },
+          ],
+        },
+      },
+      {
+        updateOne: {
+          filter: { _id: 'b', project: PROJECT },
+          update: {
+            $set: { status: TaskStatus.TODO, order: 0 },
+            $unset: { completedAt: 1 },
+          },
         },
       },
     ]);
-    expect(model.updateOne).toHaveBeenCalledWith(
-      { _id: 'b' },
-      { $set: { status: TaskStatus.TODO, order: 0 }, $unset: { completedAt: 1 } },
-    );
+  });
+
+  it('rejects a mixed-project drag before writing any position', async () => {
+    model.find.mockReturnValueOnce({
+      select: jest
+        .fn()
+        .mockResolvedValue([{ project: PROJECT }, { project: 'other' }]),
+    });
+    await expect(
+      service.reorder(
+        {
+          positions: [
+            { id: 'a', status: TaskStatus.TODO, order: 0 },
+            { id: 'b', status: TaskStatus.TODO, order: 1 },
+          ],
+        },
+        pm,
+      ),
+    ).rejects.toThrow('same project');
+    expect(model.bulkWrite).not.toHaveBeenCalled();
   });
 });

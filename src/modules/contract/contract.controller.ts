@@ -47,8 +47,10 @@ export class ContractController {
   }
 
   @Get()
-  findAll(@Query('type') type?: ContractType) {
-    return this.service.findAll(type);
+  findAll(@Query('type') type?: ContractType, @Query('view') view?: string) {
+    return view === 'list'
+      ? this.service.findList(type)
+      : this.service.findAll(type);
   }
 
   @Get(':id')

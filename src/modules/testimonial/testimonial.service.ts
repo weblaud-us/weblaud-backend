@@ -45,14 +45,15 @@ export class TestimonialsService {
   async findAllAdmin(page = 1, limit = 20) {
     const skip = (page - 1) * limit;
 
-    const items = await this.testimonialModel
-      .find()
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
-
-    const total = await this.testimonialModel.countDocuments();
+    const [items, total] = await Promise.all([
+      this.testimonialModel
+        .find()
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      this.testimonialModel.countDocuments(),
+    ]);
 
     return {
       items,

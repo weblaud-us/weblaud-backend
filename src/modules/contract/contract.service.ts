@@ -8,11 +8,14 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { FilterQuery, Model } from 'mongoose';
+import {
+  ADMIN_LIST_BATCH_SIZE,
+  listReference,
+} from 'src/common/utils/admin-list.util';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { certificatePdf } from '../documents/certificate';
 import { LOGO_MARK } from '../invoice/pdf/logo';
-import { PDFDocument as PdfLibDocument, StandardFonts, rgb } from 'pdf-lib';
 import { UploadService } from '@weblaud/upload-pro';
 import {
   Contract,
@@ -106,6 +109,26 @@ export class ContractService {
         : {}),
       createdBy: userId,
     });
+  }
+
+  findList(type?: ContractType) {
+    return this.model
+      .aggregate([
+        { $match: type ? { type: { $eq: type } } : {} },
+        { $sort: { createdAt: -1 } },
+        {
+          $project: {
+            title: 1,
+            type: 1,
+            status: 1,
+            organization: 1,
+            'recipient.email': 1,
+          },
+        },
+        ...listReference('organization'),
+      ])
+      .option({ batchSize: ADMIN_LIST_BATCH_SIZE })
+      .exec();
   }
 
   async findAll(type?: ContractType) {
@@ -450,12 +473,13 @@ export class ContractService {
     if (type) query.type = type;
     if (opts.statuses?.length) query.status = { $in: opts.statuses };
 
-    const contracts = await this.model
-      .find(query)
-      .sort({ createdAt: -1 })
-      .populate('organization', 'name')
-      .populate('project', 'name')
-      .lean();
+    const rows = this.model.find(query).sort({ createdAt: -1 });
+    if (opts.attentionOnly) {
+      rows.select('title type status project validUntil createdAt sentAt');
+    } else {
+      rows.populate('organization', 'name');
+    }
+    const contracts = await rows.populate('project', 'name').lean();
 
     return contracts.map((c) => this.toPortalShape(c));
   }
@@ -967,7 +991,12 @@ export class ContractService {
     );
     await this.assertDocumentUnchanged(contract, original);
 
-    let pdf: PdfLibDocument;
+    // Load the PDF editor only for signed copies, in the same module format
+    // as the synchronous invoice renderer.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const pdfLib = require('pdf-lib') as typeof import('pdf-lib');
+    const { PDFDocument: PdfLibDocument, StandardFonts, rgb } = pdfLib;
+    let pdf: import('pdf-lib').PDFDocument;
     try {
       pdf = await PdfLibDocument.load(original, { ignoreEncryption: true });
     } catch (err) {

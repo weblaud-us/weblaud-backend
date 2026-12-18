@@ -222,6 +222,7 @@ describe('PortalDashboardService', () => {
     // resolved once up front.
     expect(deps.projects.findVisibleProjectIds).toHaveBeenCalledTimes(1);
     expect(deps.contracts.findForPortalUser).toHaveBeenCalledWith(client, undefined, {
+      attentionOnly: true,
       statuses: ['sent'],
       visibleProjectIds: [P1],
     });
