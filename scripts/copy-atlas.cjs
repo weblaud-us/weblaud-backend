@@ -195,11 +195,10 @@ async function copyDatabase(source, destination, apply) {
   return { ...stats(after), inserted };
 }
 
-async function promptUri() {
-  check(
-    process.stdin.isTTY,
-    'Use an interactive terminal for the destination URI.',
-  );
+async function promptUri(
+  message = 'Ready for hidden destination input. Paste the new Atlas URI and press Enter.',
+) {
+  check(process.stdin.isTTY, 'Use an interactive terminal for the Atlas URI.');
   const rl = createInterface({
     input: process.stdin,
     terminal: true,
@@ -211,9 +210,7 @@ async function promptUri() {
     }),
   });
   try {
-    console.log(
-      'Ready for hidden destination input. Paste the new Atlas URI and press Enter.',
-    );
+    console.log(message);
     return (await rl.question('')).trim();
   } finally {
     rl.close();
@@ -310,4 +307,12 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { copyDatabase, promptUri, inspect, CopyError, check };
+module.exports = {
+  copyDatabase,
+  promptUri,
+  inspect,
+  CopyError,
+  check,
+  schema,
+  snapshot,
+};
