@@ -8,18 +8,21 @@
  *     pnpm import:finance "../WEBLAUD_LLC_v17.xlsx" --apply
  *   Local database (.env.local):
  *     pnpm import:finance:local "../WEBLAUD_LLC_v17.xlsx" [--apply]
+ *   Upgrade an untouched earlier import (only metadata and historical items):
+ *     pnpm import:finance:local "../WEBLAUD_LLC_v17.xlsx" --upgrade-import [--apply]
  *
  * Without :local it uses the database in .env, which may be production. It
  * prints the one it is about to use.
  *
- * It only writes if every row is understood, every total matches the sheet's
- * own, and Finance has no entries yet. Everything is written in one
- * transaction, so it is all there or nothing is.
+ * A fresh import requires an empty ledger. An upgrade requires an exact
+ * match to every original import audit and transaction. Both check the
+ * workbook totals and write in one transaction.
  *
  * Talks to MongoDB directly. The Nest app is not booted, so schedulers, mail
  * and SeedModule do not run.
  */
 import 'reflect-metadata';
+import { lockWork } from '../src/modules/work/models';
 import * as fs from 'fs';
 import * as path from 'path';
 import mongoose, { Types } from 'mongoose';
@@ -48,6 +51,10 @@ import {
   FinanceEntrySchema,
 } from '../src/modules/finance/schemas/finance-entry.schema';
 import {
+  FinanceObligation,
+  FinanceObligationSchema,
+} from '../src/modules/finance/schemas/finance-obligation.schema';
+import {
   FinancePerson,
   FinancePersonSchema,
 } from '../src/modules/finance/schemas/finance-person.schema';
@@ -70,6 +77,7 @@ interface Person {
 
 interface Entry {
   type: FinanceEntryType;
+  clientSource?: string | null;
   amount: number;
   currency: FinanceCurrency;
   rate: number;
@@ -91,12 +99,13 @@ interface Row {
 
 interface Workbook {
   rows: Row[];
+  obligations: Array<
+    Omit<FinanceObligation, 'version' | 'importSource'> & { source: string }
+  >;
   people: Person[];
   rate: number;
   /** Anything that has to be fixed in the sheet first. */
   problems: string[];
-  /** Worth knowing, but no reason to stop. */
-  notes: string[];
 }
 
 // ---------------------------------------------------------------- the sheet
@@ -159,10 +168,10 @@ const joinNote = (...parts: string[]) => parts.filter(Boolean).join('. ');
 const paidAs = (bdt: number | null) =>
   bdt === null ? '' : `Paid as ${bdt.toLocaleString('en-US')} BDT`;
 
-function readWorkbook(sheets: Record<SheetName, XlsxSheet>): Workbook {
+export function readWorkbook(sheets: Record<SheetName, XlsxSheet>): Workbook {
   const { Settings, Revenue, Expenses, Fund, Summary, Monthly } = sheets;
   const problems: string[] = [];
-  const notes: string[] = [];
+  const obligations: Workbook['obligations'] = [];
   const rows: Row[] = [];
 
   const rate = Settings.number(`B${Settings.rowWith('A', 'USD → BDT Rate')}`);
@@ -265,6 +274,11 @@ function readWorkbook(sheets: Record<SheetName, XlsxSheet>): Workbook {
         type: contributor
           ? FinanceEntryType.CONTRIBUTION
           : FinanceEntryType.INCOME,
+        clientSource: contributor
+          ? null
+          : /^Client Payment[^–-]*[–-]\s*(.+)$/i
+              .exec(description)?.[1]
+              ?.trim() || null,
         amount: round2((isBdt ? bdt : usd) ?? 0),
         currency: isBdt ? FinanceCurrency.BDT : FinanceCurrency.USD,
         rate,
@@ -410,31 +424,63 @@ function readWorkbook(sheets: Record<SheetName, XlsxSheet>): Workbook {
     );
   }
 
-  // Open points from the Fund sheet become a note on the person.
+  // These are commitments and historical notes, not additional cash movements.
+  // The October deficit is described twice, once for the partner and once for
+  // the company. Preserve the latter as a note to avoid counting it twice.
   const items = Fund.rowWith('A', 'OUTSTANDING ITEMS') + 2;
   for (let row = items; Fund.text(`B${row}`); row++) {
-    const amount = Fund.number(`D${row}`);
-    const text = [
-      Fund.text(`B${row}`),
-      amount === null ? '' : `${amount.toLocaleString('en-US')} BDT`,
-      Fund.text(`F${row}`),
-      // Without the emoji in front.
-      Fund.text(`G${row}`).replace(/^[^\p{L}\p{N}]+/u, ''),
-    ]
-      .filter(Boolean)
-      .join(', ');
+    const source = `Fund row ${row}`;
+    const description = Fund.text(`B${row}`);
+    const bdt = Fund.number(`D${row}`);
+    const amount = bdt ?? Fund.number(`E${row}`);
+    const period = Fund.text(`F${row}`);
+    // A fee owed over Oct+Nov is outstanding at the end of November.
+    const month = readWhen(period.split('+').pop()!)?.month;
+    const status = Fund.text(`G${row}`).replace(/^[^\p{L}\p{N}]+/u, '');
+    const settled = /^Settled\s+(.+)$/i.exec(status);
+    const settledMonth = settled ? readWhen(settled[1])?.month : null;
     const name = cleanName(Fund.text(`C${row}`)).toLowerCase();
     const person = people.find((p) => p.name.toLowerCase() === name);
-    if (person) {
-      person.note = [person.note, `${text}.`].filter(Boolean).join(' ');
-    } else {
-      notes.push(
-        `Fund row ${row} is about no one in particular and stays in the sheet: ${text}.`,
+    const kind =
+      name === 'company'
+        ? 'note'
+        : /contribution/i.test(description)
+          ? 'contribution'
+          : /covered|advance/i.test(description)
+            ? 'advance'
+            : null;
+    if (
+      !kind ||
+      (!person && kind !== 'note') ||
+      !month ||
+      !amount ||
+      amount <= 0 ||
+      (settled
+        ? !settledMonth || settledMonth < month
+        : !/^Owes\b/i.test(status))
+    ) {
+      problems.push(
+        `${source}: check the obligation, amount, person, period and settlement status.`,
       );
+      continue;
     }
+    obligations.push({
+      source,
+      kind,
+      description,
+      month,
+      amount,
+      rate,
+      person: person?._id ?? null,
+      currency: bdt === null ? FinanceCurrency.USD : FinanceCurrency.BDT,
+      note: joinNote(period, Fund.text(`H${row}`)),
+      settledMonth: settledMonth ?? null,
+      settlementNote: settled ? status : '',
+      payments: [],
+    });
   }
 
-  return { rows, people, rate, problems, notes };
+  return { rows, people, obligations, rate, problems };
 }
 
 // ---------------------------------------------------------------- comparing
@@ -579,7 +625,7 @@ function describe({ entry, source }: Row): string {
 }
 
 function printReport(book: Workbook, report: FinanceReport, checks: Check[]) {
-  const { rows, people, problems, notes } = book;
+  const { rows, people, problems, obligations } = book;
   const count = (type: FinanceEntryType) =>
     rows.filter((row) => row.entry.type === type).length;
   console.log(
@@ -624,7 +670,9 @@ function printReport(book: Workbook, report: FinanceReport, checks: Check[]) {
     }
   }
 
-  notes.forEach((note) => console.log(`\nNote: ${note}`));
+  console.log(
+    `\n${obligations.length} fund items (${obligations.filter((o) => o.settledMonth).length} already closed).`,
+  );
 
   const wrong = checks.filter(differs);
   console.log(
@@ -642,21 +690,33 @@ function printReport(book: Workbook, report: FinanceReport, checks: Check[]) {
 
 // ------------------------------------------------------------------ writing
 
-async function write(book: Workbook, fileName: string) {
+async function write(
+  book: Workbook,
+  fileName: string,
+  sheets: Record<SheetName, XlsxSheet>,
+) {
   const Entries = mongoose.model(FinanceEntry.name, FinanceEntrySchema);
+  const Obligations = mongoose.model(
+    FinanceObligation.name,
+    FinanceObligationSchema,
+  );
   const People = mongoose.model(FinancePerson.name, FinancePersonSchema);
   const Settings = mongoose.model(FinanceSettings.name, FinanceSettingsSchema);
   const Audit = mongoose.model(FinanceAudit.name, FinanceAuditSchema);
   const by = { name: IMPORTER };
 
   // A collection can't always be created inside a transaction.
-  for (const model of [Entries, People, Settings, Audit]) {
+  for (const model of [Entries, People, Settings, Audit, Obligations]) {
     await model.createCollection();
   }
 
   await mongoose.connection.transaction(async (session) => {
+    await lockWork(mongoose.connection, session, 'account');
     if (await Entries.exists({}).session(session)) {
       throw new Error('Finance already has entries. Nothing was imported.');
+    }
+    if (await Obligations.exists({}).session(session)) {
+      throw new Error('Finance already has fund items. Nothing was imported.');
     }
     const history: object[] = [];
     const record = (
@@ -683,6 +743,11 @@ async function write(book: Workbook, fileName: string) {
       const existing = await People.findOne({ name: person.name })
         .collation({ locale: 'en', strength: 2 })
         .session(session);
+      if (existing && existing.kind !== person.kind) {
+        throw new Error(
+          `Participant type differs for ${person.name}. Review the existing person before importing.`,
+        );
+      }
       ids.set(person._id, existing?._id ?? person._id);
       if (existing) continue;
       await People.create([person], { session });
@@ -717,9 +782,11 @@ async function write(book: Workbook, fileName: string) {
     const ordered = [...book.rows].sort((a, b) =>
       (a.entry.month ?? '').localeCompare(b.entry.month ?? ''),
     );
-    const docs = ordered.map(({ entry }) => ({
+    const docs = ordered.map(({ entry, source, payerIsGuess }) => ({
       _id: new Types.ObjectId(),
       ...entry,
+      importSource: `${fileName}, ${source}`,
+      payerReviewRequired: payerIsGuess,
       person: entry.person && ids.get(entry.person),
       createdBy: by,
       updatedBy: by,
@@ -731,13 +798,40 @@ async function write(book: Workbook, fileName: string) {
         docs[i]._id,
         entry.description,
         entrySnapshot(
-          entry,
+          { ...docs[i], person: entry.person },
           book.people.find((p) => p._id === entry.person)?.name ?? null,
         ),
         source,
       ),
     );
+    for (const { source, ...item } of book.obligations) {
+      const data = {
+        ...item,
+        person: item.person && ids.get(item.person),
+        importSource: `${fileName}, ${source}`,
+      };
+      const [saved] = await Obligations.create([data], { session });
+      record(
+        FinanceSubject.OBLIGATION,
+        saved._id,
+        item.description,
+        data,
+        source,
+      );
+    }
     await Audit.insertMany(history, { session });
+    const stored = await Entries.find({ deletedAt: null })
+      .session(session)
+      .lean();
+    const roster = await People.find().session(session).lean();
+    if (
+      stored.length !== docs.length ||
+      compare(sheets, buildFinanceReport(stored, roster)).some(differs)
+    ) {
+      throw new Error(
+        'Stored values differ from the workbook. The import has been rolled back.',
+      );
+    }
   });
 
   // Read it all back, to compare what is stored and not what was meant to be.
@@ -764,9 +858,200 @@ const SHEETS = [
 ] as const;
 type SheetName = (typeof SHEETS)[number];
 
+/** Upgrade only the cohort identified by the original import audit. Live
+ * entries, people, exchange settings and prior history are left untouched. */
+async function upgradeImport(
+  book: Workbook,
+  sheets: Record<SheetName, XlsxSheet>,
+  file: string,
+  apply: boolean,
+) {
+  const Entries = mongoose.model(FinanceEntry.name, FinanceEntrySchema);
+  const People = mongoose.model(FinancePerson.name, FinancePersonSchema);
+  const Audit = mongoose.model(FinanceAudit.name, FinanceAuditSchema);
+  const Obligations = mongoose.model(
+    FinanceObligation.name,
+    FinanceObligationSchema,
+  );
+  const reason = (source: string) => `${file}, ${source}`;
+  const actorName = 'Spreadsheet import upgrade';
+  const verifyAndUpgrade = async (session: mongoose.ClientSession | null) => {
+    if (session) await lockWork(mongoose.connection, session, 'account');
+    if (await Obligations.exists({}).session(session)) {
+      throw new Error(
+        'Fund items already exist. The import cannot be upgraded again.',
+      );
+    }
+    const originals = (
+      await Audit.find({
+        action: FinanceAction.IMPORTED,
+        entity: FinanceSubject.ENTRY,
+        actorName: IMPORTER,
+      })
+        .session(session)
+        .lean()
+    ).filter((row) => row.reason?.startsWith(`${file}, `));
+    const bySource = new Map(originals.map((row) => [row.reason, row]));
+    const cohort = await Entries.find({
+      _id: { $in: originals.map((row) => row.entityId) },
+    })
+      .session(session)
+      .lean();
+    if (
+      !book.rows.length ||
+      originals.length !== book.rows.length ||
+      bySource.size !== book.rows.length ||
+      cohort.length !== book.rows.length
+    ) {
+      throw new Error(
+        'Missing or duplicate original import records. Check the workbook name and rows.',
+      );
+    }
+    const byId = new Map(cohort.map((entry) => [String(entry._id), entry]));
+    const people = await People.find({
+      name: { $in: book.people.map((p) => p.name) },
+    })
+      .session(session)
+      .lean();
+    const ids = new Map(
+      book.people.map((p) => {
+        const person = people.find(
+          (actual) => actual.name === p.name && actual.kind === p.kind,
+        );
+        if (!person)
+          throw new Error(`Missing or changed participant: ${p.name}.`);
+        return [p._id, person._id] as const;
+      }),
+    );
+    const history: object[] = [];
+    const updates = book.rows.map(({ entry, source, payerIsGuess }) => {
+      const original = bySource.get(reason(source));
+      const current = byId.get(String(original?.entityId));
+      if (
+        !original?.after ||
+        !current ||
+        current.version !== 1 ||
+        current.deletedAt ||
+        current.importSource ||
+        current.payerReviewRequired ||
+        current.clientSource ||
+        current.source ||
+        current.createdBy.name !== IMPORTER ||
+        current.updatedBy.name !== IMPORTER ||
+        String(current.person) !== String(entry.person && ids.get(entry.person))
+      ) {
+        throw new Error(
+          `${source}: original entry missing, changed or already upgraded.`,
+        );
+      }
+      const person =
+        book.people.find((p) => p._id === entry.person)?.name ?? null;
+      const expected = entrySnapshot(entry, person);
+      const actual = entrySnapshot(current, person);
+      for (const key of [
+        'type',
+        'amount',
+        'currency',
+        'rate',
+        'month',
+        'date',
+        'category',
+        'description',
+        'person',
+        'note',
+      ] as const) {
+        if (
+          expected[key] !== actual[key] ||
+          expected[key] !== original.after[key]
+        ) {
+          throw new Error(
+            `${source}: ${key} differs from the original import.`,
+          );
+        }
+      }
+      const fields = {
+        clientSource: entry.clientSource ?? null,
+        importSource: reason(source),
+        payerReviewRequired: payerIsGuess,
+      };
+      history.push({
+        actorName,
+        action: FinanceAction.UPDATED,
+        entity: FinanceSubject.ENTRY,
+        entityId: current._id,
+        label: current.description,
+        before: actual,
+        after: { ...actual, ...fields },
+        reason: reason(source),
+      });
+      return {
+        updateOne: {
+          filter: {
+            _id: current._id,
+            version: 1,
+            deletedAt: null,
+            importSource: null,
+          },
+          update: {
+            $set: { ...fields, updatedBy: { name: actorName } },
+            $inc: { version: 1 },
+          },
+        },
+      };
+    });
+    const checks = compare(sheets, buildFinanceReport(cohort, people));
+    if (checks.some(differs))
+      throw new Error(
+        'The original import totals no longer match the workbook.',
+      );
+    if (!session) {
+      console.log(
+        `Verified ${updates.length} unchanged entries and ${checks.length} totals. ${book.obligations.length} fund items will be added.`,
+      );
+      return;
+    }
+    const result = await Entries.bulkWrite(updates, { session });
+    if (result.modifiedCount !== updates.length)
+      throw new Error('An entry changed during the upgrade.');
+    for (const { source, ...item } of book.obligations) {
+      const data = {
+        ...item,
+        person: item.person && ids.get(item.person),
+        importSource: reason(source),
+      };
+      const [saved] = await Obligations.create([data], { session });
+      history.push({
+        actorName,
+        action: FinanceAction.IMPORTED,
+        entity: FinanceSubject.OBLIGATION,
+        entityId: saved._id,
+        label: item.description,
+        before: null,
+        after: data,
+        reason: reason(source),
+      });
+    }
+    await Audit.insertMany(history, { session });
+  };
+
+  await verifyAndUpgrade(null);
+  if (!apply) {
+    console.log(
+      'Nothing was written. Repeat with --upgrade-import --apply to upgrade.',
+    );
+    return;
+  }
+  await Obligations.createCollection();
+  await mongoose.connection.transaction(verifyAndUpgrade, {
+    writeConcern: { w: 'majority' },
+  });
+  console.log('Import upgraded. No transactions were added or removed.');
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const apply = args.includes('--apply');
+  const upgrade = args.includes('--upgrade-import');
   // Joined, because scripts/local.js passes a path with spaces on in pieces.
   const file = args.filter((arg) => !arg.startsWith('--')).join(' ');
   if (!file || !fs.existsSync(file)) {
@@ -802,6 +1087,13 @@ async function main() {
   await mongoose.connect(uri, { dbName, autoIndex: false, autoCreate: false });
   try {
     console.log(`\nDatabase: ${dbName} on ${mongoose.connection.host}`);
+    if (!isGood) {
+      throw new Error('Nothing was written. See above for what is wrong.');
+    }
+    if (upgrade) {
+      await upgradeImport(book, sheets, path.basename(file), apply);
+      return;
+    }
     const existing = await mongoose.connection
       .collection('financeentries')
       .countDocuments();
@@ -810,8 +1102,12 @@ async function main() {
         `Finance already has ${existing} entries, so the sheet can't be imported here.`,
       );
     }
-    if (!isGood) {
-      throw new Error('Nothing was written. See above for what is wrong.');
+    if (
+      await mongoose.connection.collection('financeobligations').findOne({})
+    ) {
+      throw new Error(
+        'Finance already has fund items, so the sheet cannot be imported here.',
+      );
     }
     if (!apply) {
       console.log(
@@ -819,7 +1115,7 @@ async function main() {
       );
       return;
     }
-    const stored = await write(book, path.basename(file));
+    const stored = await write(book, path.basename(file), sheets);
     const wrong = compare(sheets, stored).filter(differs);
     if (wrong.length > 0) {
       throw new Error(
@@ -832,7 +1128,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(`\n${err instanceof Error ? err.message : err}`);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(`\n${err instanceof Error ? err.message : err}`);
+    process.exit(1);
+  });
+}

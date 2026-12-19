@@ -35,6 +35,17 @@ export class FinanceEntry {
     default: null,
   })
   source?: { kind: 'payroll'; payment: Types.ObjectId; month: string } | null;
+
+  @Prop({ type: String, default: null })
+  clientSource?: string | null;
+
+  /** Workbook provenance survives edits, including when the payer is confirmed. */
+  @Prop({ type: String, default: null })
+  importSource?: string | null;
+
+  @Prop({ type: Boolean, default: false })
+  payerReviewRequired?: boolean;
+
   @Prop({ type: String, enum: FinanceEntryType, required: true })
   type: FinanceEntryType;
 

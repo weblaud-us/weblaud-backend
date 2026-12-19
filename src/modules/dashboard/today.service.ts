@@ -98,7 +98,7 @@ export class TodayService {
     if (home) sources['My pay'] = this.latestPayment(actor, home);
     if (partner(actor)) {
       sources['Payroll'] = this.company(actor, base, today);
-      sources['Finance'] = this.finance(base);
+      if (actor.role === Role.ADMIN) sources['Finance'] = this.finance(base);
     }
     const rows: ActionRow[] = [],
       unavailable: string[] = [];
@@ -642,6 +642,7 @@ export class TodayService {
           !approvalBlock(r, false) &&
           r.totals.submittedDays;
         const setup = reason === 'no-salary' || reason === 'invalid-calendar';
+        if (!review && actor.role !== Role.ADMIN) continue;
         if (!review && !setup && (reason || month === current)) continue;
         const href = review ? '/team-hours/' + id : '/payroll';
         rows.push({

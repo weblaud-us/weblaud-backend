@@ -2,7 +2,6 @@ import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
-  IsIn,
   IsInt,
   IsMongoId,
   IsNotEmpty,
@@ -14,11 +13,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import {
-  FINANCE_CATEGORIES,
-  FinanceCurrency,
-  FinanceEntryType,
-} from '../finance.constants';
+import { FinanceCurrency, FinanceEntryType } from '../finance.constants';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -68,8 +63,18 @@ export class FinanceEntryDto {
   description: string;
 
   @IsOptional()
-  @IsIn(FINANCE_CATEGORIES, { message: 'Choose a category from the list.' })
+  @IsString()
+  @MaxLength(60)
   category?: string;
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(120)
+  clientSource?: string;
+  @IsOptional()
+  @Transform(({ obj }) => obj.confirmPayer)
+  @IsBoolean()
+  confirmPayer?: boolean;
 
   @IsOptional()
   @IsMongoId({ message: 'Choose a person from the list.' })

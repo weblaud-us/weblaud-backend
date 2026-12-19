@@ -9,7 +9,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { FINANCE_CATEGORIES, FinanceEntryType } from '../finance.constants';
+import { FinanceEntryType } from '../finance.constants';
 import { FinanceSubject } from '../schemas/finance-audit.schema';
 
 class PageDto {
@@ -32,7 +32,8 @@ export class FinanceEntryFilterDto extends PageDto {
   type?: FinanceEntryType;
 
   @IsOptional()
-  @IsIn(FINANCE_CATEGORIES)
+  @IsString()
+  @MaxLength(60)
   category?: string;
 
   /** A person's id, or 'company' for expenses the company paid itself. */
@@ -50,8 +51,10 @@ export class FinanceEntryFilterDto extends PageDto {
    * Boolean('false') is true.
    */
   @IsOptional()
-  @IsIn(['undated', 'deleted'])
-  show?: 'undated' | 'deleted';
+  @IsIn(['undated', 'deleted', 'review'])
+  show?: 'undated' | 'deleted' | 'review';
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) from?: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) to?: string;
 
   /** Text in the description or note. */
   @IsOptional()
@@ -65,6 +68,9 @@ export class FinanceReportQueryDto {
   @IsOptional()
   @Matches(/^\d{4}$/)
   year?: string;
+  @IsOptional() @Matches(/^\d{4}-(0[1-9]|1[0-2])$/) month?: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) from?: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) to?: string;
 }
 
 export class FinanceHistoryQueryDto extends PageDto {

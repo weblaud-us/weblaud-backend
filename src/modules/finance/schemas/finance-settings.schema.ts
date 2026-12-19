@@ -11,6 +11,7 @@ export const FINANCE_SETTINGS_ID = new Types.ObjectId(
 
 @Schema({ timestamps: true, versionKey: false })
 export class FinanceSettings {
+  @Prop({ type: [String], default: [] }) extraCategories?: string[];
   /** BDT for 1 USD, filled in on new entries. Null until someone sets it. */
   @Prop({ type: Number, default: null })
   defaultRate: number | null;

@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { Types } from 'mongoose';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { FinanceAccess } from 'src/common/enum/finance-access.enum';
@@ -10,6 +11,7 @@ import { InviteUserDto } from 'src/modules/users/dto/invite-user.dto';
 import { UpdateProfileDto } from 'src/modules/users/dto/update-profile.dto';
 import { UpdateUserDto } from 'src/modules/users/dto/update-user.dto';
 import { FinanceAccessGuard } from './finance-access.guard';
+import { FinanceHistoryService } from './finance-history.service';
 import {
   FinanceAccessController,
   FinanceController,
@@ -67,10 +69,11 @@ describe('FinanceAccessGuard', () => {
               isActive &&
               isPartner &&
               [Role.ADMIN, Role.MANAGER, Role.EMPLOYEE].includes(role);
-            for (const route of [...READS, ...WRITES])
-              expect(
-                canUse(route, { role, isActive, isPartner, financeAccess }),
-              ).toBe(allowed);
+            const user = { role, isActive, isPartner, financeAccess };
+            for (const route of READS)
+              expect(canUse(route, user)).toBe(allowed);
+            for (const route of WRITES)
+              expect(canUse(route, user)).toBe(allowed && role === Role.ADMIN);
           });
         }
   it('refuses when nobody is signed in', () => {
@@ -80,10 +83,15 @@ describe('FinanceAccessGuard', () => {
   it('asks for edit access on a route that forgot to say', () => {
     const ctx = {
       getHandler: () => () => undefined,
-      getClass: () => class {},
+      getClass: () => FinanceController,
       switchToHttp: () => ({
         getRequest: () => ({
-          user: { role: Role.ADMIN, financeAccess: FinanceAccess.VIEW },
+          user: {
+            role: Role.MANAGER,
+            isPartner: true,
+            isActive: true,
+            financeAccess: FinanceAccess.EDIT,
+          },
         }),
       }),
     } as unknown as ExecutionContext;
@@ -114,6 +122,39 @@ describe('giving out finance access', () => {
       expect(errors.map((error) => error.property)).toEqual(
         expect.arrayContaining(['financeAccess', 'isPartner']),
       );
+    },
+  );
+});
+
+describe('Finance transaction authorization', () => {
+  it.each([
+    null,
+    { role: Role.ADMIN, isActive: true, isPartner: false },
+    { role: Role.ADMIN, isActive: false, isPartner: true },
+    { role: Role.MANAGER, isActive: true, isPartner: true },
+  ])(
+    'rechecks the account before writing with a stale session (%j)',
+    async (live) => {
+      const session = {};
+      const lock = jest.fn().mockResolvedValue({});
+      const read = jest.fn().mockResolvedValue(live);
+      const db = {
+        transaction: (save: (s: object) => Promise<void>) => save(session),
+        collection: () => ({ findOneAndUpdate: lock }),
+        model: () => ({ findById: () => ({ session: read }) }),
+      };
+      const history = new FinanceHistoryService({ db } as never);
+      const change = jest.fn();
+      await expect(
+        history.save({ id: new Types.ObjectId(), name: 'Editor' }, change),
+      ).rejects.toThrow(ForbiddenException);
+      expect(lock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ session, upsert: true }),
+      );
+      expect(read).toHaveBeenCalledWith(session);
+      expect(change).not.toHaveBeenCalled();
     },
   );
 });

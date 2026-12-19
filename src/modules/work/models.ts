@@ -121,13 +121,13 @@ export async function lockWork(
   session: ClientSession,
   mode: 'account' | 'work' | 'post' = 'work',
 ) {
-  const control = await db
-    .collection('worksettings')
-    .findOneAndUpdate(
-      { _id: controlId },
-      { $inc: { counter: 1 } },
-      { session, returnDocument: 'after' },
-    );
+  const control = await db.collection('worksettings').findOneAndUpdate(
+    { _id: controlId },
+    { $inc: { counter: 1 } },
+    // Finance can run before work setup. Create only its lock counter,
+    // leaving cutover, workspace and payroll posting disabled.
+    { session, returnDocument: 'after', upsert: mode === 'account' },
+  );
   if (
     mode !== 'account' &&
     (!control?.cutover ||

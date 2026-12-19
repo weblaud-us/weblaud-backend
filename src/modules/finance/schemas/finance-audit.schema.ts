@@ -13,6 +13,8 @@ export enum FinanceAction {
 }
 
 export enum FinanceSubject {
+  REPORT = 'report',
+  OBLIGATION = 'obligation',
   ENTRY = 'entry',
   PERSON = 'person',
   SETTINGS = 'settings',

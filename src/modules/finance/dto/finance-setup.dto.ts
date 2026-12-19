@@ -40,6 +40,12 @@ export class FinancePersonDto {
 }
 
 export class UpdateFinanceSettingsDto {
+  @IsOptional()
+  @Transform(tidy)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(60)
+  addCategory?: string;
   @IsNumber(
     { maxDecimalPlaces: 4 },
     { message: 'Enter the exchange rate as a number, such as 123.' },

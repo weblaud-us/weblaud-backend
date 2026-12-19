@@ -22,6 +22,7 @@ export interface Money {
 type Id = { toString(): string };
 
 export interface ReportEntry {
+  payerReviewRequired?: boolean;
   type: FinanceEntryType;
   amount: number;
   currency: FinanceCurrency;
@@ -40,6 +41,8 @@ export interface ReportPerson {
 }
 
 export interface Flows {
+  operating: Money;
+  reimbursements: Money;
   clientIncome: Money;
   contributions: Money;
   /** clientIncome + contributions */
@@ -54,7 +57,9 @@ export interface Flows {
 }
 
 export interface FinanceReport {
-  /** 'all', or the year the period figures cover. */
+  entryCount: number;
+  reviewCount: number;
+  /** 'all', 'custom', a calendar year or a month in YYYY-MM format. */
   period: string;
   /** Years that have entries, newest first. */
   years: string[];
@@ -147,6 +152,8 @@ function flowsOf(entries: ReportEntry[]): Flows {
   const payouts = ofType(entries, FinanceEntryType.PAYOUT);
   const revenue = plus(clientIncome, contributions);
   return {
+    operating: minus(minus(clientIncome, expenses), payouts),
+    reimbursements: ofType(entries, FinanceEntryType.REIMBURSEMENT),
     clientIncome,
     contributions,
     revenue,
@@ -176,6 +183,7 @@ function nextMonth(month: string): string {
 
 /** All twelve months of a year, or everything from the first entry to the last. */
 function monthsIn(period: string, dated: string[]): string[] {
+  if (period.length === 7) return [period];
   const sorted = [...dated].sort();
   const first = period === 'all' ? sorted[0] : `${period}-01`;
   const last = period === 'all' ? sorted[sorted.length - 1] : `${period}-12`;
@@ -194,7 +202,7 @@ const KIND_ORDER = [
 
 /**
  * @param entries Everything that hasn't been deleted.
- * @param period A year such as '2026', or 'all'.
+ * @param period A year, month, or 'all'.
  */
 export function buildFinanceReport(
   entries: ReportEntry[],
@@ -217,7 +225,7 @@ export function buildFinanceReport(
   const inPeriod =
     period === 'all'
       ? entries
-      : entries.filter((entry) => entry.month?.startsWith(`${period}-`));
+      : entries.filter((entry) => entry.month?.startsWith(period));
 
   const monthRow = (month: string | null, rows: ReportEntry[]) => {
     const { revenue, expenses: spent, net, takenOut } = flowsOf(rows);
@@ -255,6 +263,9 @@ export function buildFinanceReport(
     .sort((a, b) => b.total.bdt - a.total.bdt);
 
   return {
+    entryCount: entries.length,
+    reviewCount: entries.filter((e) => !e.month || e.payerReviewRequired)
+      .length,
     period,
     years: [...new Set(dated.map((month) => month.slice(0, 4)))]
       .sort()

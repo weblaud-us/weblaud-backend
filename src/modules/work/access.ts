@@ -26,5 +26,9 @@ export function requirePartner(
       admin ? 'Partner admins only.' : 'Partners only.',
     );
   if (other && String(user?._id) === other.toLowerCase())
-    throw new ForbiddenException('Ask another partner to do this.');
+    throw new ForbiddenException(
+      admin
+        ? 'Ask another partner admin to do this.'
+        : 'Ask another partner to do this.',
+    );
 }

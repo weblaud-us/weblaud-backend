@@ -28,7 +28,16 @@ import {
   sumMoney,
   toMoney,
 } from './finance-report';
-import { FinanceEntryType, PERSON_REQUIRED } from './finance.constants';
+import {
+  FinanceSettings,
+  FINANCE_SETTINGS_ID,
+} from './schemas/finance-settings.schema';
+import { day } from '../work/calendar';
+import {
+  FINANCE_CATEGORIES,
+  FinanceEntryType,
+  PERSON_REQUIRED,
+} from './finance.constants';
 import { FinanceAction, FinanceSubject } from './schemas/finance-audit.schema';
 import {
   FinanceEntry,
@@ -52,6 +61,9 @@ type EntryFields = Pick<
   | 'person'
   | 'note'
   | 'source'
+  | 'clientSource'
+  | 'payerReviewRequired'
+  | 'importSource'
 >;
 
 type NamedPerson = { _id: Types.ObjectId; name: string };
@@ -71,6 +83,7 @@ const CSV_COLUMNS = [
   'Month',
   'Type',
   'Description',
+  'Client / source',
   'Category',
   'Person',
   'Amount',
@@ -95,6 +108,9 @@ export function entrySnapshot(entry: EntryFields, personName: string | null) {
     category: entry.category ?? null,
     person: personName,
     note: entry.note ?? '',
+    ...(entry.clientSource ? { clientSource: entry.clientSource } : {}),
+    ...(entry.payerReviewRequired ? { payerReviewRequired: true } : {}),
+    ...(entry.importSource ? { importSource: entry.importSource } : {}),
     ...(entry.source ? { source: entry.source } : {}),
   };
 }
@@ -113,6 +129,38 @@ function readDate(value: string, monthOnly = false) {
     throw new BadRequestException('Check the date. That one looks wrong.');
   }
   return { month: value.slice(0, 7), date: monthOnly ? null : date };
+}
+
+// A month-only entry matches a custom range only when the entire month is covered.
+function dateBounds(from?: string, to?: string) {
+  const start = from ? new Date(day(from) + 'T00:00:00Z') : null;
+  const end = to ? new Date(day(to) + 'T00:00:00Z') : null;
+  if (start && end && start > end)
+    throw new BadRequestException('Start date must be before the end date.');
+  const firstMonth = start
+    ? new Date(
+        Date.UTC(
+          start.getUTCFullYear(),
+          start.getUTCMonth() + (start.getUTCDate() === 1 ? 0 : 1),
+          1,
+        ),
+      )
+        .toISOString()
+        .slice(0, 7)
+    : '0000-01';
+  const lastMonth = end
+    ? new Date(
+        Date.UTC(
+          end.getUTCFullYear(),
+          end.getUTCMonth() +
+            (new Date(+end + 86400000).getUTCDate() === 1 ? 0 : -1),
+          1,
+        ),
+      )
+        .toISOString()
+        .slice(0, 7)
+    : '9999-12';
+  return { start, end, firstMonth, lastMonth };
 }
 
 const withValue = (entry: EntryWithPerson): FinanceEntryView => ({
@@ -134,21 +182,57 @@ export class FinanceService {
   ) {}
 
   /** Adds up every entry each time. There are a few hundred a year, and no stored total that could drift from them. */
-  async report(year?: string) {
+  async report(year?: string, from?: string, to?: string) {
     const [entries, people] = await Promise.all([
       this.entries
         .find({ deletedAt: null })
-        .select('type amount currency rate month category person')
+        .select(
+          'type amount currency rate date month category person payerReviewRequired',
+        )
         .lean(),
       this.people.find().lean(),
     ]);
-    return buildFinanceReport(entries, people, year ?? 'all');
+    const report = buildFinanceReport(entries, people, year ?? 'all');
+    if (!from && !to) return report;
+    const bounds = dateBounds(from, to);
+    const filtered = entries.filter((e) =>
+      e.date
+        ? (!bounds.start || e.date >= bounds.start) &&
+          (!bounds.end || e.date <= bounds.end)
+        : e.month &&
+          e.month >= bounds.firstMonth &&
+          e.month <= bounds.lastMonth,
+    );
+    const period = buildFinanceReport(filtered, people);
+    return {
+      ...report,
+      period: 'custom',
+      flows: period.flows,
+      months: period.months,
+      categories: period.categories,
+    };
   }
 
   private filterFor(query: FinanceEntryFilterDto): FilterQuery<FinanceEntry> {
     const and: FilterQuery<FinanceEntry>[] = [
       { deletedAt: query.show === 'deleted' ? { $ne: null } : null },
     ];
+    if (query.from || query.to) {
+      const { start, end, firstMonth, lastMonth } = dateBounds(
+        query.from,
+        query.to,
+      );
+      and.push({
+        $or: [
+          {
+            date: { ...(start && { $gte: start }), ...(end && { $lte: end }) },
+          },
+          { date: null, month: { $gte: firstMonth, $lte: lastMonth } },
+        ],
+      });
+    }
+    if (query.show === 'review')
+      and.push({ $or: [{ month: null }, { payerReviewRequired: true }] });
     if (query.type) and.push({ type: query.type });
     if (query.category) and.push({ category: query.category });
     if (query.person === 'company') {
@@ -168,7 +252,13 @@ export class FinanceService {
     if (text) {
       const literal = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const pattern = new RegExp(literal, 'i');
-      and.push({ $or: [{ description: pattern }, { note: pattern }] });
+      and.push({
+        $or: [
+          { description: pattern },
+          { note: pattern },
+          { clientSource: pattern },
+        ],
+      });
     }
     return { $and: and };
   }
@@ -233,6 +323,7 @@ export class FinanceService {
           Month: row.month,
           Type: row.type,
           Description: row.description,
+          'Client / source': row.clientSource ?? '',
           Category: row.category,
           Person: row.person?.name ?? paidByCompany,
           Amount: row.amount,
@@ -441,6 +532,15 @@ export class FinanceService {
       throw new ConflictException(
         'Recorded by Payroll. Undo this payment in Payroll.',
       );
+    if (
+      await this.entries.db
+        .collection('financeobligations')
+        .findOne({ payments: entry._id }, { session })
+    ) {
+      throw new ConflictException(
+        'Remove the payment link in Company Fund before changing this entry.',
+      );
+    }
     if (entry.version !== version) throw this.changedMeanwhile();
     return entry;
   }
@@ -496,6 +596,23 @@ export class FinanceService {
       throw new BadRequestException('Choose a category.');
     }
 
+    if (
+      isExpense &&
+      dto.category &&
+      !(FINANCE_CATEGORIES as readonly string[]).includes(dto.category)
+    ) {
+      const settings = await this.entries.db
+        .model<FinanceSettings>(FinanceSettings.name)
+        .findById(FINANCE_SETTINGS_ID)
+        .session(session)
+        .lean();
+      if (!settings?.extraCategories?.includes(dto.category))
+        throw new BadRequestException('Choose a category from the list.');
+    }
+    if (current?.payerReviewRequired && !dto.confirmPayer)
+      throw new BadRequestException(
+        'Confirm who paid this expense before saving.',
+      );
     let person: NamedPerson | null = null;
     if (dto.person && (isExpense || personMissing)) {
       person = await this.people.findById(dto.person).session(session).lean();
@@ -521,6 +638,18 @@ export class FinanceService {
           ? readDate(dto.date, dto.monthOnly)
           : { month: null, date: null }),
         description: dto.description,
+        ...(dto.type === FinanceEntryType.INCOME || current?.clientSource
+          ? {
+              clientSource:
+                dto.type === FinanceEntryType.INCOME
+                  ? dto.clientSource?.trim() || null
+                  : null,
+            }
+          : {}),
+        ...(current?.payerReviewRequired ? { payerReviewRequired: false } : {}),
+        ...(current?.importSource
+          ? { importSource: current.importSource }
+          : {}),
         category: isExpense ? (dto.category ?? null) : null,
         person: person?._id ?? null,
         note: dto.note ?? '',

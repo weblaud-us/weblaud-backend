@@ -22,9 +22,18 @@ import 'reflect-metadata';
 import * as fs from 'fs';
 import mongoose, { Schema } from 'mongoose';
 import { Audit, AuditSchema } from '../src/modules/audits/schemas/audit.schema';
-import { Application, ApplicationSchema } from '../src/modules/career/schemas/application.schema';
-import { Contact, ContactSchema } from '../src/modules/contact/schemas/contact.schema';
-import { Estimate, EstimateSchema } from '../src/modules/estimates/schemas/estimate.schema';
+import {
+  Application,
+  ApplicationSchema,
+} from '../src/modules/career/schemas/application.schema';
+import {
+  Contact,
+  ContactSchema,
+} from '../src/modules/contact/schemas/contact.schema';
+import {
+  Estimate,
+  EstimateSchema,
+} from '../src/modules/estimates/schemas/estimate.schema';
 import {
   Approval,
   ApprovalSchema,
@@ -106,6 +115,17 @@ import {
 // Registered under the same names as MongooseModule.forFeature (Class.name),
 // so mongoose resolves the same collections the app uses.
 import { workModels } from '../src/modules/work/models';
+import {
+  FinanceMonth,
+  FinanceMonthSchema,
+  FinancePublication,
+  FinancePublicationSchema,
+} from '../src/modules/finance/schemas/monthly-report.schema';
+import {
+  FinanceObligation,
+  FinanceObligationSchema,
+} from '../src/modules/finance/schemas/finance-obligation.schema';
+
 const MODELS: Array<[string, Schema]> = [
   ...workModels.map(({ name, schema }): [string, Schema] => [name, schema]),
   [Audit.name, AuditSchema],
@@ -122,6 +142,9 @@ const MODELS: Array<[string, Schema]> = [
   [ProjectFile.name, ProjectFileSchema],
   [FinanceAudit.name, FinanceAuditSchema],
   [FinanceEntry.name, FinanceEntrySchema],
+  [FinanceMonth.name, FinanceMonthSchema],
+  [FinancePublication.name, FinancePublicationSchema],
+  [FinanceObligation.name, FinanceObligationSchema],
   [FinancePerson.name, FinancePersonSchema],
   [Invoice.name, InvoiceSchema],
   [Notification.name, NotificationSchema],

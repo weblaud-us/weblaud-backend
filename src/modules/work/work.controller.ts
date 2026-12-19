@@ -185,7 +185,11 @@ export class PayrollController {
   ) {
     return this.service.configure(a, { calendarRevision }, d, true);
   }
-  @Post(':userId/months/:month/pay') @HttpCode(200) pay(
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN)
+  @Post(':userId/months/:month/pay')
+  @HttpCode(200)
+  pay(
     @Actor() a: FinanceActor,
     @Id() id: string,
     @Param('month') m: string,
@@ -193,7 +197,11 @@ export class PayrollController {
   ) {
     return this.p.pay(a, id.toLowerCase(), m, b);
   }
-  @Post('payments/:paymentId/undo') @HttpCode(200) undo(
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN)
+  @Post('payments/:paymentId/undo')
+  @HttpCode(200)
+  undo(
     @Actor() a: FinanceActor,
     @Param('paymentId', IsObjectIdPipe) id: string,
     @Body() b: unknown,

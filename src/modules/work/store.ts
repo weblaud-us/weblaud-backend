@@ -107,7 +107,8 @@ export class WorkStore {
       (scope === 'admin' && live.role !== 'admin')
     )
       throw new ForbiddenException();
-    if (scope === 'partner' || scope === 'post') requirePartner(live, other);
+    if (scope === 'partner' || scope === 'post')
+      requirePartner(live, other, scope === 'post');
   }
   async write<T>(
     actor: FinanceActor,

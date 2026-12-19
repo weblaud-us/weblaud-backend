@@ -6,10 +6,12 @@ import { Test } from '@nestjs/testing';
 import type { Connection, Model } from 'mongoose';
 import { getConnectionToken } from '@nestjs/mongoose';
 import request from 'supertest';
+import { MonthlyReportService } from '../src/modules/finance/monthly-report.service';
 import { FinanceModule } from '../src/modules/finance/finance.module';
 import { FinanceAudit } from '../src/modules/finance/schemas/finance-audit.schema';
 import { FinanceEntry } from '../src/modules/finance/schemas/finance-entry.schema';
 import { User } from '../src/modules/users/schemas/user.schema';
+import { controlId } from '../src/modules/work/models';
 
 /**
  * The real finance module over HTTP, on the local replica set (`pnpm
@@ -67,8 +69,9 @@ describe('Finance (local MongoDB)', () => {
     for (const [key, role, financeAccess] of [
       ['boss', 'admin', 'none'],
       ['owner', 'admin', 'none'],
-      ['editor', 'manager', 'edit'],
-      ['viewer', 'manager', 'view'],
+      ['editor', 'admin', 'none'],
+      ['legacy', 'manager', 'edit'],
+      ['viewer', 'employee', 'view'],
       ['staff', 'manager', 'none'],
       ['client', 'user', 'edit'], // can't happen through the API
     ]) {
@@ -78,7 +81,7 @@ describe('Finance (local MongoDB)', () => {
         email: `${key}@example.com`,
         role,
         financeAccess,
-        isPartner: ['editor', 'viewer', 'owner'].includes(key),
+        isPartner: ['editor', 'legacy', 'viewer', 'owner'].includes(key),
       });
       ids[key] = String(user._id);
     }
@@ -129,6 +132,11 @@ describe('Finance (local MongoDB)', () => {
 
   it('keeps a record of adding, editing, deleting and restoring', async () => {
     const entry = await add();
+    const lock = await connection
+      .collection('worksettings')
+      .findOne({ _id: controlId });
+    expect(lock?.counter).toBeGreaterThan(0);
+    expect(lock?.cutover || lock?.enabled || lock?.posting).toBeFalsy();
     const expenses = async () =>
       (await as('viewer').get('/report').expect(200)).body.now.expenses.bdt;
     expect(await expenses()).toBe(1000);
@@ -226,7 +234,7 @@ describe('Finance (local MongoDB)', () => {
     expect(await historyOf(entry._id)).toHaveLength(2);
   });
 
-  it('allows partners and denies legacy grant holders', async () => {
+  it('lets all partners read but only partner admins write, ignoring legacy grants', async () => {
     const entry = await add();
     const reads = [
       '/report',
@@ -253,18 +261,19 @@ describe('Finance (local MongoDB)', () => {
     ];
     const rows = await audit.countDocuments();
 
-    for (const path of reads) await as('viewer').get(path).expect(200);
+    for (const who of ['owner', 'editor', 'legacy', 'viewer'])
+      for (const path of reads) await as(who).get(path).expect(200);
     for (const who of ['boss', 'staff', 'client']) {
       for (const path of reads) await as(who).get(path).expect(403);
     }
-    for (const who of ['boss', 'staff', 'client']) {
+    for (const who of ['boss', 'staff', 'client', 'legacy', 'viewer']) {
       for (const write of writes()) await write(who).expect(403);
     }
     expect(await audit.countDocuments()).toBe(rows);
   });
 
   it('only partner admins can manage other eligible accounts', async () => {
-    for (const who of ['boss', 'editor', 'viewer', 'staff', 'client'])
+    for (const who of ['boss', 'legacy', 'viewer', 'staff', 'client'])
       await as(who)
         .patch(`/access/${ids.staff}`, { isPartner: true })
         .expect(403);
@@ -416,10 +425,10 @@ describe('Finance (local MongoDB)', () => {
     const [header, row, ...rest] = res.text.replace(/^﻿/, '').split('\n');
     expect(res.text.startsWith('﻿')).toBe(true);
     expect(header).toBe(
-      'Date,Month,Type,Description,Category,Person,Amount,Currency,BDT per USD,In BDT,In USD,Note,Deleted because',
+      'Date,Month,Type,Description,Client / source,Category,Person,Amount,Currency,BDT per USD,In BDT,In USD,Note,Deleted because',
     );
     expect(row).toBe(
-      `2024-02-03,2024-02,expense,"'=HYPERLINK(""http://example.com"")",Domain & Hosting,Company,1000,BDT,125,1000,8,Évora,`,
+      `2024-02-03,2024-02,expense,"'=HYPERLINK(""http://example.com"")",,Domain & Hosting,Company,1000,BDT,125,1000,8,Évora,`,
     );
     expect(rest).toEqual([]);
     const none = await as('viewer')
@@ -456,5 +465,216 @@ describe('Finance (local MongoDB)', () => {
     const { _id, ...copy } = sample!;
     await audit.bulkWrite([{ insertOne: { document: copy as never } }]);
     expect(await audit.countDocuments()).toBe(rows + 1);
+  });
+
+  it('accepts configured categories and only counts month-only records for complete months', async () => {
+    await as('editor')
+      .patch('/settings', { defaultRate: 125, addCategory: 'Events' })
+      .expect(200);
+    await as('editor')
+      .post('/entries', { ...hosting, category: 'Unknown' })
+      .expect(400);
+    await add({ category: 'Events', monthOnly: true, date: '2023-09-01' });
+    await add({
+      type: 'income',
+      clientSource: 'Example Co',
+      amount: 2000,
+      date: '2023-09-12',
+    });
+    const range = '/entries?from=2023-09-10&to=2023-09-19';
+    const { body } = await as('viewer').get(range).expect(200);
+    expect(body.items.map((item) => item.clientSource)).toEqual(['Example Co']);
+    const month = (await as('viewer').get('/report?month=2023-09').expect(200))
+      .body;
+    expect(month.flows.operating.bdt).toBe(1000);
+    expect(
+      (await as('viewer').get('/report?from=2023-09-01&to=2023-09-30')).body
+        .flows,
+    ).toEqual(month.flows);
+    await as('viewer').get('/report?from=2023-09-31').expect(400);
+    await as('viewer')
+      .get('/entries?from=2023-09-30&to=2023-09-01')
+      .expect(400);
+  });
+
+  it('links a partial settlement only once, with no duplicate cash movement', async () => {
+    const person = (
+      await as('owner')
+        .post('/people', {
+          name: 'Former contributor',
+          kind: 'former',
+          active: false,
+        })
+        .expect(201)
+    ).body;
+    const item = {
+      kind: 'contribution',
+      description: 'Contribution due',
+      month: '2025-01',
+      person: person._id,
+      amount: 400,
+      currency: 'BDT',
+      rate: 125,
+    };
+    await as('viewer').post('/fund/obligations', item).expect(403);
+    await as('boss').get('/fund').expect(403);
+    const first = (
+      await as('owner').post('/fund/obligations', item).expect(201)
+    ).body;
+    const second = (
+      await as('owner').post('/fund/obligations', item).expect(201)
+    ).body;
+    const payment = await add({
+      type: 'contribution',
+      date: '2025-02-04',
+      person: person._id,
+      amount: 100,
+    });
+    const path = '/fund/obligations/' + first._id + '/settle';
+    const link = { operation: 'link', payment: payment._id, version: 1 };
+    const before = (await as('viewer').get('/fund').expect(200)).body;
+    await as('viewer').post(path, link).expect(403);
+    await as('owner').post(path, link).expect(200);
+    await as('owner')
+      .post('/fund/obligations/' + second._id + '/settle', link)
+      .expect(409);
+    const after = (await as('viewer').get('/fund').expect(200)).body;
+    expect(after.balance).toEqual(before.balance);
+    expect(after.cash).toEqual(before.cash);
+    expect(after.contributionsDue.bdt).toBe(before.contributionsDue.bdt - 100);
+    await as('editor')
+      .post('/entries/' + payment._id + '/delete', {
+        version: 1,
+        reason: 'Incorrect',
+      })
+      .expect(409);
+    await as('editor')
+      .post(path, {
+        ...link,
+        operation: 'unlink',
+        reason: 'Wrong item',
+        version: 2,
+      })
+      .expect(200);
+    expect((await as('viewer').get('/fund')).body.contributionsDue).toEqual(
+      before.contributionsDue,
+    );
+  });
+
+  it('backfills closed months once, blocks unresolved records, and publishes immutable versions', async () => {
+    const path = '/reports/2023-09';
+    const reports = app.get(MonthlyReportService);
+    const clock = new Date('2023-09-30T18:01:00Z');
+    await reports.prepareMonths(clock);
+    await reports.prepareMonths(clock);
+    expect(
+      (await as('owner').get('/reports')).body.items.map((i) => i.month),
+    ).toEqual(['2023-09']);
+    expect((await as('viewer').get('/reports')).body.items).toEqual([]);
+    await as('boss').get('/reports').expect(403);
+    await as('viewer')
+      .get(path + '?draft=1')
+      .expect(403);
+    await as('viewer')
+      .get(path + '/pdf?draft=1')
+      .expect(403);
+    await as('viewer').get(path).expect(404);
+    await as('legacy')
+      .post(path + '/publish', {})
+      .expect(403);
+    const by = { name: 'Import' };
+    const uncertain = await entries.create({
+      ...hosting,
+      date: null,
+      month: '2023-09',
+      payerReviewRequired: true,
+      createdBy: by,
+      updatedBy: by,
+    });
+    const readDraft = async () =>
+      (
+        await as('owner')
+          .get(path + '?draft=1')
+          .expect(200)
+      ).body;
+    const blocked = await readDraft();
+    expect(blocked.blocked).toBe(1);
+    await as('owner')
+      .post(path + '/publish', { revision: blocked.revision, commentary: '' })
+      .expect(409);
+    const fix = { ...hosting, date: '2023-09-15', version: 1 };
+    await as('editor')
+      .patch('/entries/' + uncertain._id, fix)
+      .expect(400);
+    await as('editor')
+      .patch('/entries/' + uncertain._id, { ...fix, confirmPayer: true })
+      .expect(200);
+    expect(
+      (await as('editor').get('/entries?show=review')).body.meta.total,
+    ).toBe(0);
+    const draft = await readDraft();
+    await as('owner')
+      .patch(path, { revision: draft.revision, commentary: 'Reviewed' })
+      .expect(200);
+    const reviewed = await readDraft();
+    expect(reviewed.commentary).toBe('Reviewed');
+    await add({ date: '2023-09-28', amount: 100 });
+    await as('owner')
+      .post(path + '/publish', {
+        revision: reviewed.revision,
+        commentary: 'Reviewed',
+      })
+      .expect(409);
+    const stale = await readDraft();
+    expect(stale.stale).toBe(true);
+    await as('owner')
+      .patch(path, { revision: stale.revision, commentary: 'Updated' })
+      .expect(200);
+    const ready = await readDraft();
+    const results = await Promise.all(
+      ['owner', 'editor'].map((who) =>
+        as(who).post(path + '/publish', {
+          revision: ready.revision,
+          commentary: 'Updated',
+        }),
+      ),
+    );
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    const first = (await as('viewer').get(path).expect(200)).body;
+    expect(first).toMatchObject({
+      version: 1,
+      isDraft: false,
+      commentary: 'Updated',
+      report: { flows: { operating: { bdt: -100 } } },
+    });
+    const file = await as('viewer')
+      .get(path + '/pdf?version=1')
+      .expect(200);
+    expect(file.headers['content-type']).toMatch(/application\/pdf/);
+    expect(file.body.subarray(0, 5).toString()).toBe('%PDF-');
+    await as('staff')
+      .get(path + '/pdf')
+      .expect(403);
+    await add({ date: '2023-09-29', amount: 50 });
+    expect((await as('owner').get('/reports')).body.items[0].stale).toBe(true);
+    await as('owner')
+      .post(path + '/revise', {})
+      .expect(201);
+    expect((await as('viewer').get(path)).body).toEqual(first);
+    const second = await readDraft();
+    await as('owner')
+      .post(path + '/publish', {
+        revision: second.revision,
+        commentary: 'Correction',
+      })
+      .expect(201);
+    expect((await as('viewer').get(path + '?version=1')).body.report).toEqual(
+      first.report,
+    );
+    expect((await as('viewer').get(path)).body).toMatchObject({
+      version: 2,
+      versions: [2, 1],
+      report: { flows: { operating: { bdt: -150 } } },
+    });
   });
 });

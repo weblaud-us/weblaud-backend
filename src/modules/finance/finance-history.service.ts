@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { ClientSession, Model, Types } from 'mongoose';
+import { ClientSession, Connection, Model, Types } from 'mongoose';
+import { User } from '../users/schemas/user.schema';
+import { requirePartner } from '../work/access';
+import { lockWork } from '../work/models';
 import { FinanceHistoryQueryDto } from './dto/finance-query.dto';
 import {
   FinanceAction,
@@ -14,6 +17,20 @@ export interface FinanceActor {
   id?: Types.ObjectId;
   name: string;
   ip?: string;
+}
+
+/** Serialize against access changes, then recheck the actor on every transaction retry. */
+export async function requireFinanceEditor(
+  db: Connection,
+  session: ClientSession,
+  actor: FinanceActor,
+): Promise<void> {
+  await lockWork(db, session, 'account');
+  const user = await db
+    .model<User>(User.name)
+    .findById(actor.id)
+    .session(session);
+  requirePartner(user, undefined, true);
 }
 
 export interface FinanceChange<T> {
@@ -53,6 +70,7 @@ export class FinanceHistoryService {
   ): Promise<T> {
     return this.model.db.transaction(
       async (session) => {
+        await requireFinanceEditor(this.model.db, session, actor);
         const { saved, row } = await change(session);
         if (row) {
           await this.model.create(

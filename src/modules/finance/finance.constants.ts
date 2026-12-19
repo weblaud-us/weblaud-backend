@@ -42,7 +42,7 @@ export const FINANCE_CATEGORIES = [
 /**
  * The types that need a person, with what to tell an editor who left it out.
  * On an expense the person is optional: empty means the company paid. A client
- * payment has none; the client goes in the description.
+ * payment uses clientSource without creating a financial participant.
  */
 export const PERSON_REQUIRED: Partial<Record<FinanceEntryType, string>> = {
   [FinanceEntryType.CONTRIBUTION]: 'Choose who put the money in.',

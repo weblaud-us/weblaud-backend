@@ -164,6 +164,7 @@ it('keeps drafts private, locks reviewed months and atomically posts, replays an
   await r.get('/payroll').expect(403);
   await r.get('/finance/report').expect(403);
   await b.get('/finance/report').expect(200);
+  await b.get('/payroll').expect(200);
   const m = '2024-11';
   for (const k of ['R', 'O'])
     await a
@@ -216,7 +217,7 @@ it('keeps drafts private, locks reviewed months and atomically posts, replays an
   ).body;
   const rows = async () =>
     (await a.get('/payroll?month=' + m).expect(200)).body.rows;
-  const pay = async (k: string) => {
+  const pay = async (k: string, actor = a) => {
     const row = (await rows()).find((r) => r.user._id === ids[k]);
     const body = {
       revision: row.revision,
@@ -229,11 +230,13 @@ it('keeps drafts private, locks reviewed months and atomically posts, replays an
       paidOn: '2024-12-05',
     };
     return (extra = {}) =>
-      a.post('/payroll/' + ids[k] + '/months/' + m + '/pay', {
+      actor.post('/payroll/' + ids[k] + '/months/' + m + '/pay', {
         ...body,
         ...extra,
       });
   };
+  await (await pay('R', b))().expect(403);
+  expect(await store.db.model('FinanceEntry').countDocuments()).toBe(0);
   const run = await pay('R');
   const results = await Promise.all([run(), run()]);
   expect(results.map((x) => x.status)).toEqual([200, 200]);
@@ -247,10 +250,11 @@ it('keeps drafts private, locks reviewed months and atomically posts, replays an
     })
     .expect(409);
   expect(await store.db.model('FinanceEntry').countDocuments()).toBe(1);
-  const undo = () =>
-    b.post('/payroll/payments/' + first.paymentId + '/undo', {
+  const undo = (actor = call('C')) =>
+    actor.post('/payroll/payments/' + first.paymentId + '/undo', {
       reason: 'Wrong date',
     });
+  await undo(b).expect(403);
   const failedUndo = jest
     .spyOn(store, 'advance')
     .mockRejectedValueOnce(new Error('injected undo failure'));

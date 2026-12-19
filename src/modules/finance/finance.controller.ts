@@ -78,7 +78,7 @@ export class FinanceController {
 
   @Get('report')
   report(@Query() query: FinanceReportQueryDto) {
-    return this.finance.report(query.year);
+    return this.finance.report(query.month ?? query.year, query.from, query.to);
   }
 
   @Get('entries')
@@ -168,7 +168,7 @@ export class FinanceController {
     @Body() dto: UpdateFinanceSettingsDto,
     @Actor() actor: FinanceActor,
   ) {
-    return this.setup.setDefaultRate(dto.defaultRate, actor);
+    return this.setup.setDefaultRate(dto.defaultRate, actor, dto.addCategory);
   }
 }
 

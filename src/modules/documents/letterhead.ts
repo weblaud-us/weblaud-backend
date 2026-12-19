@@ -14,8 +14,8 @@ const bottom = 72;
 const valueX = left + 137;
 
 export class Letterhead {
-  private doc: ReturnType<typeof createPdfDocument>;
-  private width: number;
+  protected readonly doc: ReturnType<typeof createPdfDocument>;
+  protected readonly width: number;
   private page = 0;
   private sectionNumber = 0;
 

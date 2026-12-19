@@ -51,6 +51,7 @@ function setup(stored: Record<string, unknown> | null = null) {
     ...stored,
   };
   const entries = {
+    db: { collection: () => ({ findOne: async () => null }) },
     create: jest.fn(async ([doc]: any[]) => [
       { _id: new Types.ObjectId(), ...doc },
     ]),
@@ -347,7 +348,7 @@ describe('what the API accepts', () => {
     ['date', '14/03/2026'],
     ['description', '   '],
     ['description', 'x'.repeat(201)],
-    ['category', 'Snacks'],
+    ['category', 'x'.repeat(61)],
     ['person', 'Ali'],
     ['version', 1], // only an edit has one
     ['deletedAt', null],

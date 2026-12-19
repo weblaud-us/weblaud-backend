@@ -327,7 +327,9 @@ export class PayrollService {
       if (!p) throw new NotFoundException();
       const id = uid(p.user);
       if (uid(a.id) === id)
-        throw new ForbiddenException('Ask another partner.');
+        throw new ForbiddenException(
+          'Ask another partner admin to reverse your payment.',
+        );
       if (p.status !== 'paid') conflict('Already reversed.');
       const r = await this.store.one(p.month, id, s);
       if (

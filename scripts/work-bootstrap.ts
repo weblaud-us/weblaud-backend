@@ -101,9 +101,12 @@ async function main() {
           partners.some((u) => u.role === 'admin'),
         'Every partner must be active and one must be an admin.',
       );
-      if (mode === 'payroll' && partners.length === 1)
+      if (
+        mode === 'payroll' &&
+        partners.filter((u) => u.role === 'admin').length < 2
+      )
         console.warn(
-          'A second partner is required to review or pay the sole partner.',
+          'A second partner admin is required to record or reverse the first partner admin’s own pay.',
         );
       const changes = accounts
         .map((u) => ({

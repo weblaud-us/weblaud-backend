@@ -408,7 +408,7 @@ it('keeps an employee’s own timesheet independent from partner finance and oth
   const combined = await actions.list({ ...employee, isPartner: true }, {});
   expect(combined.unavailable).toEqual([]);
   expect(combined.items.filter((i) => i.category === 'Finance')).toHaveLength(
-    2,
+    0,
   );
   expect(periods).toHaveBeenCalledTimes(1);
   expect(periods.mock.calls[0][0]).toHaveLength(4);
@@ -417,7 +417,8 @@ it('keeps an employee’s own timesheet independent from partner finance and oth
     { home: '1', limit: '1' },
   );
   expect(preview.items).toHaveLength(1);
-  expect(preview.home?.company?.finance).toBe(2);
+  expect(preview.home?.company?.finance).toBe(0);
+  expect(entries.countDocuments).not.toHaveBeenCalled();
   expect(preview.home?.hours?.remaining).toBe(2);
   mineForMonths.mockRejectedValueOnce(new Error('unavailable'));
   expect((await actions.list(employee, {})).unavailable).toEqual([
